@@ -522,10 +522,12 @@ static void SetLinkValues(const linkmenu::Values& v) {
 
 #include "loopmidi.h"
 #include "prefs_page.h"
+#include "moving.h"
 
 static LRESULT CALLBACK AfterWndProcHook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         auto c = (CWPRETSTRUCT*)lp;
+        WhileMoving(c->hwnd, c->message);
         if (c->message == WM_INITDIALOG && !g_prefRoot && GetDlgItem(c->hwnd, ID_PAGES) && GetDlgItem(c->hwnd, ID_PAGE_PLACE))
             AddOurPage(c->hwnd);
     }
