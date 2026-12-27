@@ -29,6 +29,7 @@ struct Window {
     WNDPROC proc = nullptr;                            // the one everybody else knows, ours calls it
     bool unicode = false;
     bool painting = false;                             // in BeginPaint: EndPaint shows it all
+    bool box = false;                                  // a message box: Windows draws its background
     Picture picture;                                   // only the outermost windows have one
 };
 

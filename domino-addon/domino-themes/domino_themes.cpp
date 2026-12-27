@@ -42,6 +42,19 @@ static void UseTheme(const Theme& theme) {
 
 #include "theme_window.h"
 
+// "Domino Size.dll" draws larger menus.
+extern "C" __declspec(dllexport) bool DominoThemesMenu(COLORREF* c) {   // background, text, chosen, greyed out, line, bar
+    if (!g_on) return false;
+    bool dark = g_theme.dark;
+    c[0] = dark ? RGB(43, 43, 43) : ToColor(g_theme.panel);
+    c[1] = dark ? RGB(255, 255, 255) : ToColor(g_theme.text);
+    c[2] = dark ? RGB(65, 65, 65) : ToColor(g_theme.selection);
+    c[3] = dark ? RGB(109, 109, 109) : Mapped(COLOR_GRAYTEXT);
+    c[4] = dark ? RGB(128, 128, 128) : ToColor(g_theme.panelLine);
+    c[5] = ToColor(g_theme.panel);
+    return true;
+}
+
 static bool SettingsFile(char (&ini)[MAX_PATH]) {
     char dir[MAX_PATH], user[256] = "";
     if (!DominoFolder(dir)) return false;

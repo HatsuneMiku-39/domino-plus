@@ -10,7 +10,7 @@ struct PictureDC {
 };
 static std::vector<PictureDC> g_unused;
 
-enum What { kClient, kPaint, kFrame };
+enum What { kClient, kPaint, kFrame, kMenuItem };
 struct Loan {
     HWND window, root;
     What what;
@@ -168,9 +168,6 @@ static void ShowLoan(Loan* loan, const RECT& changed) {
     GdiFlush();
     if (loan->what == kFrame) {
         MapWindowPoints(w, nullptr, (POINT*)&c, 2);
-        LONG_PTR style = GetWindowLongPtrA(w, GWL_STYLE);
-        if (style & WS_VSCROLL) c.right += GetSystemMetrics(SM_CXVSCROLL);
-        if (style & WS_HSCROLL) c.bottom += GetSystemMetrics(SM_CYHSCROLL);
         RECT n = NormalWindow(w);
         HDC dc = GetWindowDC(w);
         ExcludeClipRect(dc, c.left - r.left, c.top - r.top, c.right - r.left, c.bottom - r.top);
@@ -214,6 +211,44 @@ static void Return(HDC dc, bool show = true) {
     DeleteObject(loan->visible);
     delete loan;
 }
+
+// For an item of a menu, which isn't in any of our windows.
+struct ItemPicture {
+    Picture picture;
+    HDC dc = nullptr;
+    int w, h;
+    ItemPicture(HWND owner, int width, int height) : w(max(1, width)), h(max(1, height)) {
+        if (!MakePicture(&picture, w + 2 * kMargin, h + 2 * kMargin)) return;
+        Lock l;
+        auto loan = new Loan{};
+        loan->window = owner;
+        loan->what = kMenuItem;
+        loan->d = MakeDC(picture, 0, 0);
+        loan->visible = CreateRectRgn(0, 0, w, h);
+        dc = loan->d.dc;
+        SelectClipRgn(dc, loan->visible);
+        SaveDC(dc);
+        g_loans[dc] = loan;
+    }
+    void ShowAt(HDC to, const RECT& r) {
+        GdiFlush();
+        POINT before;
+        OffsetViewportOrgEx(to, r.left, r.top, &before);
+        Show(to, picture, 0, 0, w, h, {0, 0, w, h}, r.right - r.left, r.bottom - r.top);
+        SetViewportOrgEx(to, before.x, before.y, nullptr);
+    }
+    ~ItemPicture() {
+        if (dc) {
+            Lock l;
+            Loan* loan = g_loans[dc];
+            g_loans.erase(dc);
+            FreeDC(loan->d);
+            DeleteObject(loan->visible);
+            delete loan;
+        }
+        FreePicture(&picture);
+    }
+};
 
 // Domino may keep a DC and draw without giving it back.
 static void ShowPending() {

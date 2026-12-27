@@ -302,6 +302,21 @@ static BOOL WINAPI MyGetMenuBarInfo(HWND w, LONG object, LONG item, MENUBARINFO*
     return TRUE;
 }
 
+static int Drawn(HWND w, int bar, int done) {
+    if (bar != SB_CTL && Larger(w) && IsPart(w)) DrawBars(w);
+    return done;
+}
+static bool OurBar(HWND w, int bar) { return bar != SB_CTL && Larger(w) && IsPart(w); }
+static int WINAPI MySetScrollInfo(HWND w, int bar, const SCROLLINFO* i, BOOL draw) { return Drawn(w, bar, SetScrollInfo(w, bar, i, draw && !OurBar(w, bar))); }
+static int WINAPI MySetScrollPos(HWND w, int bar, int pos, BOOL draw) { return Drawn(w, bar, SetScrollPos(w, bar, pos, draw && !OurBar(w, bar))); }
+static BOOL WINAPI MySetScrollRange(HWND w, int bar, int a, int b, BOOL draw) { return Drawn(w, bar, SetScrollRange(w, bar, a, b, draw && !OurBar(w, bar))); }
+static BOOL WINAPI MyEnableScrollBar(HWND w, UINT bar, UINT arrows) { return Drawn(w, (int)bar, EnableScrollBar(w, bar, arrows)); }
+static BOOL WINAPI MyGetScrollInfo(HWND w, int bar, SCROLLINFO* i) {
+    BOOL ok = GetScrollInfo(w, bar, i);
+    if (ok && (i->fMask & SIF_TRACKPOS) && t_drag.w == w && t_drag.part == 3 && bar == (t_drag.up ? SB_VERT : SB_HORZ)) i->nTrackPos = t_drag.pos;
+    return ok;
+}
+
 // ------------------------------------------------------------------------------ mouse, screen --
 static BOOL WINAPI MyGetCursorPos(POINT* p) {
     if (!GetCursorPos(p)) return FALSE;
@@ -457,6 +472,19 @@ static LONG_PTR WINAPI MyGetWindowLongPtrW(HWND w, int i) {
     return i == GWLP_WNDPROC && Larger(w) ? Behind(w, [&] { return GetWindowLongPtrW(w, i); }) : GetWindowLongPtrW(w, i);
 }
 
+static int WINAPI MyMessageBoxA(HWND w, LPCSTR text, LPCSTR title, UINT type) {
+    t_box = true;
+    int done = MessageBoxA(w, text, title, type);
+    t_box = false;
+    return done;
+}
+static int WINAPI MyMessageBoxW(HWND w, LPCWSTR text, LPCWSTR title, UINT type) {
+    t_box = true;
+    int done = MessageBoxW(w, text, title, type);
+    t_box = false;
+    return done;
+}
+
 struct Building {
     bool before = t_dialog;
     Building() { t_dialog = true; }
@@ -495,7 +523,7 @@ static const struct { const char* name; void* ours; } kHooks[] = {
     MINE(AnimateWindow), MINE(GetMenuBarInfo), MINE(GetCursorPos), MINE(SetCursorPos), MINE(GetMessagePos), MINE(WindowFromPoint),
     MINE(ChildWindowFromPoint), MINE(RealChildWindowFromPoint), MINE(DragDetect), MINE(MonitorFromPoint), MINE(MonitorFromRect), MINE(GetMonitorInfoA),
     MINE(GetMonitorInfoW), MINE(GetSystemMetrics), MINE(SystemParametersInfoA), MINE(SystemParametersInfoW), MINE(TrackPopupMenu), MINE(TrackPopupMenuEx),
-    MINE(CreateCaret), MINE(SetCaretPos), MINE(GetCaretPos), MINE(GetMessageA), MINE(GetMessageW), MINE(PeekMessageA), MINE(PeekMessageW),
+    MINE(SetScrollInfo), MINE(SetScrollPos), MINE(SetScrollRange), MINE(EnableScrollBar), MINE(GetScrollInfo), MINE(CreateCaret), MINE(MessageBoxA), MINE(MessageBoxW), MINE(SetCaretPos), MINE(GetCaretPos), MINE(GetMessageA), MINE(GetMessageW), MINE(PeekMessageA), MINE(PeekMessageW),
     MINE(DispatchMessageA), MINE(DispatchMessageW), MINE(SendMessageA), MINE(SendMessageW), MINE(PostMessageA), MINE(PostMessageW),
     MINE(DefWindowProcA), MINE(DefWindowProcW), MINE(CallWindowProcA), MINE(CallWindowProcW), MINE(SetWindowLongPtrA), MINE(SetWindowLongPtrW),
     MINE(GetWindowLongPtrA), MINE(GetWindowLongPtrW), MINE(CreateDialogIndirectParamA), MINE(CreateDialogIndirectParamW), MINE(CreateWindowExA),

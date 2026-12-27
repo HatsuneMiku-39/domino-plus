@@ -6,7 +6,6 @@ struct Message {
     UINT msg;
     LPARAM real, normal;
     RECT area;                                         // WM_NCCALCSIZE
-    int scrollX, scrollY;
     Message* before;
 };
 static thread_local Message* t_message = nullptr;
@@ -68,6 +67,10 @@ static void DrawBorder(HWND w) {                       // Windows drew it one do
     Return(dc);
 }
 
+static LRESULT Pass(const Window& win, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    return win.unicode ? CallWindowProcW(win.proc, w, msg, wp, lp) : CallWindowProcA(win.proc, w, msg, wp, lp);
+}
+
 // Domino passes a message on to Windows.
 template <class F> static LRESULT ToWindows(HWND w, UINT msg, WPARAM wp, LPARAM lp, F windows) {
     if (!Larger(w)) return windows(lp);
@@ -98,11 +101,7 @@ template <class F> static LRESULT ToWindows(HWND w, UINT msg, WPARAM wp, LPARAM 
             *r = real;
             LRESULT done = windows(lp);
             RECT in = {r->left - real.left, r->top - real.top, real.right - r->right, real.bottom - r->bottom};
-            LONG_PTR style = GetWindowLongPtrA(w, GWL_STYLE);
-            int sx = GetSystemMetrics(SM_CXVSCROLL), sy = GetSystemMetrics(SM_CYHSCROLL);
-            m->scrollX = (style & WS_VSCROLL) && in.right >= sx ? sx : 0;
-            m->scrollY = (style & WS_HSCROLL) && in.bottom >= sy ? sy : 0;
-            *r = {now.left + in.left, now.top + in.top, now.right - in.right + m->scrollX - NormalUp(m->scrollX), now.bottom - in.bottom + m->scrollY - NormalUp(m->scrollY)};
+            *r = {now.left + in.left, now.top + in.top, now.right - in.right, now.bottom - in.bottom};
             return done;
         }
         case WM_NCPAINT: {
@@ -111,19 +110,40 @@ template <class F> static LRESULT ToWindows(HWND w, UINT msg, WPARAM wp, LPARAM 
             bool border = IsPart(w) && (wp == 1 || PtInRegion((HRGN)wp, r.left, r.top) || PtInRegion((HRGN)wp, r.right - 1, r.bottom - 1));
             LRESULT done = windows(lp);
             if (border) DrawBorder(w);
+            DrawBars(w);
             return done;
         }
     }
     return windows(lp);
 }
 
-static LRESULT Pass(const Window& win, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    return win.unicode ? CallWindowProcW(win.proc, w, msg, wp, lp) : CallWindowProcA(win.proc, w, msg, wp, lp);
+#include "menus.h"
+
+static void PaintBox(HWND w) {                         // a message box: white, and grey behind the buttons
+    PAINTSTRUCT ps;
+    RECT all, grey, r;
+    HDC dc = BeginPaint(w, &ps);
+    GetClientRect(w, &all);
+    grey = all;
+    grey.top = all.bottom;
+    for (HWND b = GetWindow(w, GW_CHILD); b; b = GetWindow(b, GW_HWNDNEXT)) {
+        char cls[32] = "";
+        GetClassNameA(b, cls, sizeof cls);
+        if (_stricmp(cls, "Button")) continue;
+        GetWindowRect(b, &r);
+        MapWindowPoints(nullptr, w, (POINT*)&r, 2);
+        grey.top = min(grey.top, r.top - Real(11));
+    }
+    all.bottom = grey.top;
+    FillRect(dc, &all, GetSysColorBrush(COLOR_WINDOW));
+    FillRect(dc, &grey, GetSysColorBrush(COLOR_BTNFACE));
+    EndPaint(w, &ps);
 }
 
 static LRESULT Told(Window* known, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     const Window win = {known->proc, known->unicode};  // the message may close the window
     if (msg == WM_ERASEBKGND && GetObjectType((HDC)wp) == OBJ_DC) {
+        if (known->box) return 1;
         HDC dc = Lend(w, kClient);
         if (!dc) return 1;
         HRGN part = CreateRectRgn(0, 0, 0, 0);         // only what Windows wants to have erased
@@ -138,8 +158,11 @@ static LRESULT Told(Window* known, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         Return(dc, !known->painting);
         return done;
     }
+    LRESULT ours = 0;
+    if (BarMessage(w, msg, wp, lp, &ours) || MenuMessage(win, w, msg, wp, lp, &ours)) return ours;
+    if (msg == WM_PAINT && known->box) return PaintBox(w), 0;
     if (WindowsOwn(w, win.proc)) return Pass(win, w, msg, wp, lp);
-    Message m = {w, msg, lp, lp, {}, 0, 0, t_message};
+    Message m = {w, msg, lp, lp, {}, t_message};
     struct Now {
         Message* before;
         ~Now() { t_message = before; }
@@ -224,9 +247,8 @@ static LRESULT Told(Window* known, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             RECT given = {Normal(r->left), Normal(r->top), Normal(r->left) + Normal(r->right - r->left), Normal(r->top) + Normal(r->bottom - r->top)};
             *r = given;
             LRESULT done = Pass(win, w, msg, wp, lp);
-            int sx = NormalUp(m.scrollX), sy = NormalUp(m.scrollY);
             *r = {m.area.left + Real(r->left - given.left), m.area.top + Real(r->top - given.top),
-                  m.area.right - Real(given.right - r->right - sx) - m.scrollX, m.area.bottom - Real(given.bottom - r->bottom - sy) - m.scrollY};
+                  m.area.right - Real(given.right - r->right), m.area.bottom - Real(given.bottom - r->bottom)};
             r->right = max(r->left, r->right);
             r->bottom = max(r->top, r->bottom);
             return done;
@@ -257,6 +279,7 @@ static LRESULT CALLBACK LargerProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ------------------------------------------------------------------------------ which windows --
 static HHOOK g_hook;
+static thread_local bool t_box = false;                // Windows builds a message box
 static thread_local bool t_dialog = false;             // Windows builds a dialog of Domino's: its place on the screen is a real one
 static HMODULE g_controls = nullptr;                   // comctl32.dll
 
@@ -267,6 +290,7 @@ static bool Ours(HWND w, const CREATESTRUCTA* c) {
     for (auto n : kNot) if (!strcmp(cls, n)) return false;
     if ((c->style & WS_CHILD) && _stricmp(cls, "ComboLBox")) return Larger(c->hwndParent);
     if (!_stricmp(cls, "ComboLBox") || !_stricmp(cls, "tooltips_class32")) return Larger(t_window) || Larger(c->hwndParent);
+    if (t_box && !strcmp(cls, "#32770")) return true;
     return c->hInstance == GetModuleHandleA(nullptr) || c->hInstance == GetModuleHandleA("Domino Link.dll") || c->hInstance == GetModuleHandleA("Domino Themes.dll");
 }
 
@@ -289,7 +313,12 @@ static LRESULT CALLBACK WindowMade(int code, WPARAM wp, LPARAM lp) {
             if (known) {
                 RECT f = part ? RECT{} : FrameFor(c->style, c->dwExStyle, !(c->style & WS_CHILD) && c->hMenu);
                 Place p = ToReal({c->x, c->y, c->cx, c->cy}, part, f);
-                if (!t_dialog || part) c->x = p.x, c->y = p.y;
+                if (t_box && !part) {
+                    c->x -= (p.w - c->cx) / 2, c->y -= (p.h - c->cy) / 2;   // stays in the middle
+                    Lock l;
+                    win->box = true;
+                    t_box = false;
+                } else if (!t_dialog || part) c->x = p.x, c->y = p.y;
                 c->cx = p.w, c->cy = p.h;
             }
             PutProc(w, win);

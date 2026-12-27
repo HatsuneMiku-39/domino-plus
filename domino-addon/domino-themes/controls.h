@@ -203,8 +203,18 @@ static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             Buffer b;
             if (!OnScreen(d.hDC) || !b.Begin(d.hDC, d.rcItem)) break;
             b.theme = &g_controls;
+            HFONT grey = nullptr;                      // letters with coloured edges can't be recoloured well
+            LOGFONTW f;
+            if (d.CtlType == ODT_MENU && GetObjectW(GetCurrentObject(b.dc, OBJ_FONT), sizeof f, &f)) {
+                f.lfQuality = ANTIALIASED_QUALITY;
+                SelectObject(b.dc, grey = CreateFontIndirectW(&f));
+            }
             d.hDC = b.dc;
             LRESULT done = Old(t, w, msg, wp, (LPARAM)&d);
+            if (grey) {
+                SelectObject(b.dc, GetStockObject(SYSTEM_FONT));
+                DeleteObject(grey);
+            }
             b.End();
             return done;
         }
