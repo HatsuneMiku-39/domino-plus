@@ -666,6 +666,7 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_DESTROY) {   // Domino ends: FL Studio gets its controllers back, unless FL Studio has crashed
         HWND host = (HWND)GetPropW(w, L"DominoWindowHost");
         if (CanReopen() && !g_fromFl.empty() && (!host || IsWindow(host))) LetGo(true);
+        StartAgain();
         g_main = nullptr;
     }
     return CallWindowProcA(g_mainProc, w, msg, wp, lp);

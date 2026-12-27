@@ -60,9 +60,21 @@ static DWORD WINAPI WaitForLive(LPVOID event) {
     return 0;
 }
 
+// Domino starts itself again: the old one first has to save its settings and to let go of the MIDI ports.
+static void WaitForOld() {
+    char id[16] = "";
+    if (!GetEnvironmentVariableA("DominoPlusAfter", id, sizeof id)) return;
+    SetEnvironmentVariableA("DominoPlusAfter", nullptr);
+    HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, strtoul(id, nullptr, 10));
+    if (!old) return;
+    WaitForSingleObject(old, 15000);
+    CloseHandle(old);
+}
+
 static void LoadAddons() {
     if (g_loaded) return;
     g_loaded = true;
+    WaitForOld();
     LoadAddon(L"Domino Size.dll");                   // first: the others work in its sizes
     LoadAddon(L"Domino Themes.dll");                 // before the windows are made
     LoadAddon(L"Domino Link.dll");

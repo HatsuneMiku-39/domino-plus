@@ -568,6 +568,7 @@ static void SaveIfHostIsGone() {
     Log("the plugin window is gone: saved a backup");
 }
 
+static void AskForRestart();
 static LRESULT CALLBACK BeforeWndProcHook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         auto c = (CWPSTRUCT*)lp;
@@ -575,10 +576,12 @@ static LRESULT CALLBACK BeforeWndProcHook(int code, WPARAM wp, LPARAM lp) {
         if (c->message == WM_NCDESTROY && g_backupWnd) SaveIfHostIsGone();
         if (c->message == WM_COMMAND && g_prefRoot && c->hwnd == g_prefRoot && HIWORD(c->wParam) == BN_CLICKED) {
             if (LOWORD(c->wParam) == IDOK) {   // Preferences closed with OK: keep our settings too
+                bool resized = g_pending.size != g_set.size;
                 g_set = g_pending;
                 SetPluginDomino(g_set.plugin);
                 g_moveKeyboard = true;
                 KeepSettings();
+                if (resized) AskForRestart();
             } else if (LOWORD(c->wParam) == IDCANCEL) {
                 g_moveKeyboard = false;
             }
@@ -644,7 +647,9 @@ static VOID CALLBACK FirstStartTimer(HWND, UINT, UINT_PTR, DWORD) {
     PostMessageA(main, WM_CLOSE, 0, 0);
 }
 
+static void StartAgain();
 #include "controller.h"
+#include "restart.h"
 
 // ------------------------------------------------------------------------------ start-up --
 static DWORD g_mainThread = 0;
