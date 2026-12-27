@@ -5,6 +5,7 @@
 //   * "addons\Domino Link.dll" when Domino starts.
 //   * "addons\Domino Live.dll" only when it is needed: the Domino Live plugin in FL Studio asks for it by setting
 //     the event Local\DominoLiveStart-<pid>. Without the plugin it is never loaded.
+//   * "addons\Domino Smooth.dll" when Domino starts.
 // Each add-on can be deleted. Without version.dll, Domino is the plain one.
 #include "../common/domino.h"
 #include "../../live-sync/src/live_share.h"
@@ -64,6 +65,7 @@ static void LoadAddons() {
     if (g_loaded) return;
     g_loaded = true;
     LoadAddon(L"Domino Link.dll");
+    LoadAddon(L"Domino Smooth.dll");
     wchar_t path[MAX_PATH], name[64];
     if (!AddonPath(L"Domino Live.dll", path)) return;
     LiveStartName(name, GetCurrentProcessId());

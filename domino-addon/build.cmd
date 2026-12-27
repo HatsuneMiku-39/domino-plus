@@ -24,6 +24,11 @@ cl %OPT% /LD /Fo:build\link\ "/Fe:build\link\Domino Link.dll" domino-link\domino
 cl %OPT% /LD /Fo:build\live\ "/Fe:build\live\Domino Live.dll" domino-live\domino_live_addon.cpp ^
    /link user32.lib winmm.lib || exit /b 1
 cl %OPT% /Fo:build\ /Fe:build\tempo_test.exe tests\tempo_test.cpp || exit /b 1
+rem Domino Smooth.dll: no lag while Domino's window is dragged
+if not exist build\smooth mkdir build\smooth
+cl %OPT% /LD /Fo:build\smooth\ "/Fe:build\smooth\Domino Smooth.dll" domino-smooth\domino_smooth.cpp ^
+   /link user32.lib || exit /b 1
+copy /y "build\smooth\Domino Smooth.dll" "..\domino\addons\Domino Smooth.dll" >nul || exit /b 1
 copy /y build\loader\version.dll ..\domino\version.dll >nul || exit /b 1
 copy /y "build\link\Domino Link.dll" "..\domino\addons\Domino Link.dll" >nul || exit /b 1
 copy /y "build\live\Domino Live.dll" "..\domino\addons\Domino Live.dll" >nul || exit /b 1
