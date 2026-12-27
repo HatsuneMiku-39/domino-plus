@@ -63,6 +63,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         Log("the theme %s can't be read", file);
         return TRUE;
     }
+    UseDominoSize(instance);
     UseTheme(theme);
     g_on = true;
     HookPainting();

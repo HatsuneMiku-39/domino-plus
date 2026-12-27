@@ -693,6 +693,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(instance);
     g_mainThread = GetCurrentThreadId();
+    UseDominoSize(instance);
     pluginstart::Begin();
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);

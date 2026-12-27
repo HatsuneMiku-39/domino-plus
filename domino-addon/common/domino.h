@@ -98,6 +98,13 @@ static void* PatchImport(const char* dll, const char* func, void* hook) {
     return orig;
 }
 
+// "Domino Size.dll" makes Domino larger. The other add-ons then work in Domino's normal size, too.
+static void UseDominoSize(HMODULE self) {
+    HMODULE m = GetModuleHandleA("Domino Size.dll");
+    auto adopt = m ? (void (*)(HMODULE))GetProcAddress(m, "DominoSizeAdopt") : nullptr;
+    if (adopt) adopt(self);
+}
+
 // ------------------------------------------------------------- what Domino Link tells Domino Live --
 // "Domino Link.dll" exports DominoLinkGet for it. Domino Link itself knows nothing about live sync.
 struct DominoLinkApi {

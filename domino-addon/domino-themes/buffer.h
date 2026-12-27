@@ -53,7 +53,11 @@ static std::vector<char> Filled(const Pixel* p, int stride, int w, int h, bool (
 
 static bool Highlight(Pixel p) { return (p & 0xFFFFFF) == ToColor(GetSysColor(COLOR_HIGHLIGHT)); }
 
-static bool OnScreen(HDC dc) { return GetObjectType(dc) == OBJ_DC; }   // not a picture in memory
+static bool OnScreen(HDC dc) {                         // not a picture in memory
+    static HMODULE size = GetModuleHandleA("Domino Size.dll");   // it uses pictures for windows
+    static auto window = size ? (bool (*)(HDC))GetProcAddress(size, "DominoSizeWindowDC") : nullptr;
+    return GetObjectType(dc) == OBJ_DC || (window && window(dc));
+}
 
 class Buffer {
 public:

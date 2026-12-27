@@ -1,0 +1,235 @@
+// The DCs Domino gets to draw in its windows. They are parts of the picture, and cut off where Windows would do it.
+#pragma once
+
+struct PictureDC {
+    HDC dc = nullptr;
+    HBITMAP bitmap = nullptr;
+    HGDIOBJ old = nullptr;
+    HANDLE memory = nullptr;
+    int x = 0, y = 0;                                  // where in the picture
+};
+static std::vector<PictureDC> g_unused;
+
+enum What { kClient, kPaint, kFrame };
+struct Loan {
+    HWND window, root;
+    What what;
+    DWORD flags;                                       // of GetDCEx
+    PictureDC d;
+    int w, h;
+    HRGN visible;                                      // the part Domino can draw on
+    HRGN region;                                       // kPaint: the same on the screen, and only what Windows wants to have drawn
+    PAINTSTRUCT ps;                                    // kPaint: Windows' own
+    RECT area;                                         // kPaint
+    DWORD thread;
+};
+static std::unordered_map<HDC, Loan*> g_loans;
+
+static Loan* LoanOf(HDC dc) {
+    Lock l;
+    auto it = g_loans.find(dc);
+    return it == g_loans.end() ? nullptr : it->second;
+}
+
+static void FreeDC(PictureDC& d) {
+    SelectObject(d.dc, d.old);
+    DeleteDC(d.dc);
+    DeleteObject(d.bitmap);
+    d = {};
+}
+
+// Several DCs share one picture. A window inside of another one has its first dot in the middle of the picture, so its
+// bitmap starts there, with lines as long as the whole picture.
+static PictureDC MakeDC(const Picture& p, int x, int y) {
+    x += kMargin;
+    y += kMargin;
+    int dx = 0, dy = 0;
+    if (x < 0 || x >= p.w) dx = x, x = 0;
+    if (y < 0 || y >= p.h - 1) dy = y, y = 0;
+    PictureDC d;
+    for (auto it = g_unused.begin(); it != g_unused.end(); ++it)
+        if (it->memory == p.memory && it->x == x && it->y == y) {
+            d = *it;
+            g_unused.erase(it);
+            break;
+        }
+    if (!d.dc) {
+        BITMAPINFO bi = {};
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = p.w;
+        bi.bmiHeader.biHeight = -(p.h - y - (x > 0));
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        void* bits;
+        d.dc = CreateCompatibleDC(nullptr);
+        d.bitmap = CreateDIBSection(d.dc, &bi, DIB_RGB_COLORS, &bits, p.memory, (DWORD)((y * p.w + x) * 4));
+        d.old = SelectObject(d.dc, d.bitmap);
+        d.memory = p.memory;
+        d.x = x;
+        d.y = y;
+    }
+    SetViewportOrgEx(d.dc, dx, dy, nullptr);
+    return d;
+}
+
+static HWND Root(HWND w) {
+    while (IsPart(w)) w = GetAncestor(w, GA_PARENT);
+    return w;
+}
+
+static void Cut(HRGN from, const RECT& r, int how) {
+    HRGN one = CreateRectRgnIndirect(&r);
+    CombineRgn(from, from, one, how);
+    DeleteObject(one);
+}
+static RECT Inside(HWND w) {                           // its inside on Domino's screen
+    RECT c;
+    GetClientRect(w, &c);
+    POINT o = Origin(w);
+    return {o.x, o.y, o.x + Normal(c.right), o.y + Normal(c.bottom)};
+}
+
+// The part of a window that isn't covered by others inside of the same outermost window. Relative to the window.
+static HRGN Visible(HWND w, bool frame, bool children, bool siblings) {
+    RECT r = frame ? NormalWindow(w) : Inside(w);
+    int left = r.left, top = r.top;
+    HRGN all = CreateRectRgnIndirect(&r);
+    if (!IsWindowVisible(w)) SetRectRgn(all, 0, 0, 0, 0);
+    if (children)
+        for (HWND c = GetWindow(w, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+            if ((GetWindowLongPtrA(c, GWL_STYLE) & WS_VISIBLE) && !(GetWindowLongPtrA(c, GWL_EXSTYLE) & WS_EX_TRANSPARENT)) Cut(all, NormalWindow(c), RGN_DIFF);
+    for (HWND p = w; IsPart(p); p = GetAncestor(p, GA_PARENT)) {
+        if (p == w ? siblings : (GetWindowLongPtrA(p, GWL_STYLE) & WS_CLIPSIBLINGS) != 0)
+            for (HWND s = GetWindow(p, GW_HWNDPREV); s; s = GetWindow(s, GW_HWNDPREV))
+                if ((GetWindowLongPtrA(s, GWL_STYLE) & WS_VISIBLE) && !(GetWindowLongPtrA(s, GWL_EXSTYLE) & WS_EX_TRANSPARENT)) Cut(all, NormalWindow(s), RGN_DIFF);
+        Cut(all, Inside(GetAncestor(p, GA_PARENT)), RGN_AND);
+    }
+    OffsetRgn(all, -left, -top);
+    return all;
+}
+
+static bool FitPicture(Window* win, HWND root) {
+    RECT c;
+    GetClientRect(root, &c);
+    Picture& p = win->picture;
+    int w = Normal(c.right) + 2 * kMargin, h = Normal(c.bottom) + 2 * kMargin;
+    if (p.bits && w <= p.w && h <= p.h) return true;
+    Picture larger;
+    if (!MakePicture(&larger, (max(w, p.w) + 63) & ~63, (max(h, p.h) + 63) & ~63)) return false;
+    GdiFlush();
+    for (int y = 0; y < p.h; y++) memcpy(larger.bits + (size_t)y * larger.w, p.bits + (size_t)y * p.w, (size_t)p.w * 4);
+    for (size_t i = 0; i < g_unused.size();) {
+        if (g_unused[i].memory != p.memory) i++;
+        else FreeDC(g_unused[i]), g_unused.erase(g_unused.begin() + i);
+    }
+    FreePicture(&p);
+    p = larger;
+    return true;
+}
+
+static HDC Lend(HWND w, What what, DWORD flags = 0) {
+    Lock l;
+    HWND root = Root(w);
+    Window* win = Find(root);
+    if (!win || !FitPicture(win, root)) return nullptr;
+    LONG_PTR style = GetWindowLongPtrA(w, GWL_STYLE);
+    RECT r = what == kFrame ? NormalWindow(w) : Inside(w);
+    POINT o = Origin(root);
+    auto loan = new Loan{};
+    loan->window = w;
+    loan->root = root;
+    loan->what = what;
+    loan->flags = flags;
+    loan->thread = GetCurrentThreadId();
+    loan->w = max(1L, r.right - r.left);
+    loan->h = max(1L, r.bottom - r.top);
+    loan->d = MakeDC(win->picture, r.left - o.x, r.top - o.y);
+    loan->visible = Visible(w, what == kFrame, flags ? (flags & DCX_CLIPCHILDREN) != 0 : what != kFrame && (style & WS_CLIPCHILDREN),
+                            flags ? (flags & DCX_CLIPSIBLINGS) != 0 : (style & WS_CLIPSIBLINGS) != 0);
+    HDC dc = loan->d.dc;
+    POINT shift;
+    GetViewportOrgEx(dc, &shift);
+    OffsetRgn(loan->visible, shift.x, shift.y);
+    SelectClipRgn(dc, loan->visible);
+    SaveDC(dc);
+    SetBoundsRect(dc, nullptr, DCB_RESET | DCB_ENABLE);
+    g_loans[dc] = loan;
+    return dc;
+}
+
+static void ShowLoan(Loan* loan, const RECT& changed) {
+    HWND w = loan->window;
+    Window* win = Find(loan->root);
+    RECT r, c;
+    if (!win || !win->picture.bits || !IsWindow(w)) return;
+    GetWindowRect(w, &r);
+    GetClientRect(w, &c);
+    POINT o = Origin(loan->root);
+    GdiFlush();
+    if (loan->what == kFrame) {
+        MapWindowPoints(w, nullptr, (POINT*)&c, 2);
+        LONG_PTR style = GetWindowLongPtrA(w, GWL_STYLE);
+        if (style & WS_VSCROLL) c.right += GetSystemMetrics(SM_CXVSCROLL);
+        if (style & WS_HSCROLL) c.bottom += GetSystemMetrics(SM_CYHSCROLL);
+        RECT n = NormalWindow(w);
+        HDC dc = GetWindowDC(w);
+        ExcludeClipRect(dc, c.left - r.left, c.top - r.top, c.right - r.left, c.bottom - r.top);
+        Show(dc, win->picture, n.left - o.x, n.top - o.y, loan->w, loan->h, changed, r.right - r.left, r.bottom - r.top);
+        ReleaseDC(w, dc);
+        return;
+    }
+    RECT n = Inside(w);
+    HDC dc = loan->flags ? GetDCEx(w, nullptr, (loan->flags & (DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS | DCX_PARENTCLIP)) | DCX_CACHE) : GetDC(w);
+    if (!dc) return;
+    if (loan->region) SelectClipRgn(dc, loan->region);
+    Show(dc, win->picture, n.left - o.x, n.top - o.y, max(1L, n.right - n.left), max(1L, n.bottom - n.top), changed, c.right, c.bottom);
+    if (loan->region) SelectClipRgn(dc, nullptr);
+    ReleaseDC(w, dc);
+}
+
+static bool Changed(HDC dc, RECT* r) {
+    return (GetBoundsRect(dc, r, 0) & DCB_SET) == DCB_SET && r->left < r->right && r->top < r->bottom;
+}
+
+static void Return(HDC dc, bool show = true) {
+    Lock l;
+    auto it = g_loans.find(dc);
+    if (it == g_loans.end()) return;
+    Loan* loan = it->second;
+    g_loans.erase(it);
+    RestoreDC(dc, 1);
+    RECT r;
+    bool changed = Changed(dc, &r);
+    if (loan->what == kPaint) {
+        r = loan->area;
+        changed = r.left < r.right && r.top < r.bottom;
+    }
+    if (changed && show) ShowLoan(loan, r);
+    Window* win = Find(loan->root);
+    if (win && win->picture.memory == loan->d.memory) {
+        g_unused.push_back(loan->d);
+        if (g_unused.size() > 24) FreeDC(g_unused.front()), g_unused.erase(g_unused.begin());
+    } else FreeDC(loan->d);
+    if (loan->region) DeleteObject(loan->region);
+    DeleteObject(loan->visible);
+    delete loan;
+}
+
+// Domino may keep a DC and draw without giving it back.
+static void ShowPending() {
+    Lock l;
+    for (auto& it : g_loans) {
+        Loan* loan = it.second;
+        if (loan->what != kClient || loan->thread != GetCurrentThreadId()) continue;
+        int saved = SaveDC(it.first);
+        SetMapMode(it.first, MM_TEXT);
+        SetWindowOrgEx(it.first, 0, 0, nullptr);
+        SetViewportOrgEx(it.first, 0, 0, nullptr);
+        RECT r;
+        if (Changed(it.first, &r)) {
+            SetBoundsRect(it.first, nullptr, DCB_RESET | DCB_ENABLE);
+            ShowLoan(loan, r);
+        }
+        RestoreDC(it.first, saved);
+    }
+}
