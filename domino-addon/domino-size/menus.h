@@ -50,6 +50,7 @@ struct Item {
     HMENU sub = nullptr;
     HBITMAP picture = nullptr, checked = nullptr, unchecked = nullptr;
     ULONG_PTR data = 0;
+    bool bar = false;                                  // of the menu bar
 };
 static std::map<HMENU, std::vector<Item*>> g_open;     // [position], nullptr: not ours
 
@@ -111,6 +112,11 @@ static void MenuOpens(HMENU menu) {
 static const int kLeft = 32, kRight = 20, kGap = 24;   // before the text, after it, and between text and keys
 
 static void MeasureItem(MEASUREITEMSTRUCT* m, const Item& i) {
+    if (i.bar) {
+        m->itemWidth = max(0, TextSize(i.text).cx + Real(14) - GetSystemMetrics(SM_CXMENUCHECK));
+        m->itemHeight = Real(max(19, GetSystemMetrics(SM_CYMENU) - 1));
+        return;
+    }
     if (i.type & MFT_SEPARATOR) {
         m->itemWidth = 0;
         m->itemHeight = Real(7);
@@ -226,12 +232,92 @@ static LRESULT DrawDominos(const Window& win, HWND w, WPARAM wp, LPARAM lp) {
     return done;
 }
 
+// Inside of the plugin's window Domino has no title, and then Windows draws the menu bar the old way, without the
+// messages for it. There its items are ours too.
+static Item* OursAt(HMENU menu, int n) {
+    MENUITEMINFOW i = {sizeof i, MIIM_DATA};
+    return GetMenuItemInfoW(menu, n, TRUE, &i) && i.dwItemData ? Known(i.dwItemData) : nullptr;
+}
+static void CheckBar(HWND w) {
+    HMENU menu = IsPart(w) || (GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD) ? nullptr : GetMenu(w);
+    if (!menu) return;
+    bool inPlugin = (GetWindowLongPtrA(w, GWL_STYLE) & WS_CAPTION) != WS_CAPTION;
+    int count = GetMenuItemCount(menu);
+    MENUINFO info = {sizeof info, MIM_BACKGROUND};
+    if (!inPlugin) {
+        auto it = g_open.find(menu);
+        if (it == g_open.end()) return;
+        for (int n = 0; n < count; n++) {
+            Item* i = OursAt(menu, n);
+            if (!i) continue;
+            MENUITEMINFOW set = {sizeof set, MIIM_STATE | MIIM_ID | MIIM_SUBMENU};
+            if (!GetMenuItemInfoW(menu, n, TRUE, &set)) continue;
+            set.fMask |= MIIM_FTYPE | MIIM_DATA | MIIM_STRING;
+            set.fType = i->type;
+            set.dwItemData = i->data;
+            set.dwTypeData = (LPWSTR)i->text.c_str();
+            RemoveMenu(menu, n, MF_BYPOSITION);        // Windows only measures new items again
+            InsertMenuItemW(menu, n, TRUE, &set);
+        }
+        for (Item* i : it->second) delete i;
+        g_open.erase(it);
+        SetMenuInfo(menu, &info);
+        return;
+    }
+    for (int n = 0; n < count; n++) {
+        wchar_t text[256] = L"";
+        GetMenuStringW(menu, n, text, 256, MF_BYPOSITION);
+        if (Item* i = OursAt(menu, n)) {
+            if (text[0]) i->text = text;
+            continue;
+        }
+        MENUITEMINFOW set = {sizeof set, MIIM_FTYPE | MIIM_DATA};
+        if (!GetMenuItemInfoW(menu, n, TRUE, &set) || (set.fType & (MFT_OWNERDRAW | MFT_BITMAP | MFT_SEPARATOR))) continue;
+        auto i = new Item;
+        i->text = text;
+        i->type = set.fType;
+        i->data = set.dwItemData;
+        i->bar = true;
+        g_open[menu].push_back(i);
+        set.fType |= MFT_OWNERDRAW;
+        set.dwItemData = (ULONG_PTR)i;
+        SetMenuItemInfoW(menu, n, TRUE, &set);
+    }
+    static HBRUSH brush = nullptr;
+    static COLORREF color = 0;
+    MenuColors c;
+    COLORREF now = ThemeColors(&c) ? c.bar : GetSysColor(COLOR_MENUBAR);
+    MENUINFO has = {sizeof has, MIM_BACKGROUND};
+    if (brush && color == now && GetMenuInfo(menu, &has) && has.hbrBack == brush) return;
+    HBRUSH old = brush;
+    info.hbrBack = brush = CreateSolidBrush(color = now);
+    SetMenuInfo(menu, &info);
+    if (old) DeleteObject(old);
+}
+static void DrawInPlugin(HWND w, DRAWITEMSTRUCT* d, const Item& i) {
+    MenuColors c;
+    bool themed = ThemeColors(&c), lit = (d->itemState & (ODS_HOTLIGHT | ODS_SELECTED)) != 0;
+    RECT r = d->rcItem;
+    HGDIOBJ old = SelectObject(d->hDC, MenuFont());
+    HTHEME t = themed ? nullptr : ThemeOf(w, L"Menu");
+    Fill(d->hDC, r, themed ? lit ? c.lit : c.bar : GetSysColor(lit && !t ? COLOR_MENUHILIGHT : COLOR_MENUBAR));
+    if (t) {
+        if (lit) DrawThemeBackground(t, d->hDC, MENU_BARITEM, d->itemState & ODS_SELECTED ? 3 : 2, &r, nullptr);
+        CloseThemeData(t);
+    }
+    SetBkMode(d->hDC, TRANSPARENT);
+    bool grey = (d->itemState & (ODS_GRAYED | ODS_DISABLED)) != 0;
+    SetTextColor(d->hDC, themed ? grey ? c.grey : c.text : GetSysColor(grey ? COLOR_GRAYTEXT : COLOR_MENUTEXT));
+    DrawTextW(d->hDC, i.text.c_str(), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (d->itemState & ODS_NOACCEL ? DT_HIDEPREFIX : 0));
+    SelectObject(d->hDC, old);
+}
+
 static LRESULT LetterInMenu(wchar_t letter, HMENU menu) {   // the underlined letter of an item
-    auto it = g_open.find(menu);
-    if (it == g_open.end()) return 0;
+    if (g_open.find(menu) == g_open.end()) return 0;
+    std::vector<Item*> items;
+    for (int n = 0; n < GetMenuItemCount(menu); n++) items.push_back(OursAt(menu, n));
     int found = -1, count = 0, now = -1;
     letter = (wchar_t)(ULONG_PTR)CharLowerW((LPWSTR)(ULONG_PTR)letter);
-    auto& items = it->second;
     for (int n = 0; n < (int)items.size(); n++) if (GetMenuState(menu, n, MF_BYPOSITION) & MF_HILITE) now = n;
     for (int k = 1; k <= (int)items.size(); k++) {
         int n = (now + k + (int)items.size()) % (int)items.size();
@@ -249,6 +335,9 @@ static LRESULT LetterInMenu(wchar_t letter, HMENU menu) {   // the underlined le
 
 static bool MenuMessage(const Window& win, HWND w, UINT msg, WPARAM wp, LPARAM lp, LRESULT* done) {
     switch (msg) {
+        case WM_NCCALCSIZE: case WM_STYLECHANGED:
+            CheckBar(w);
+            return false;
         case WM_INITMENUPOPUP:
             *done = Pass(win, w, msg, wp, lp);         // Domino sets its items up first
             if (!HIWORD(lp)) MenuOpens((HMENU)wp);
@@ -269,7 +358,7 @@ static bool MenuMessage(const Window& win, HWND w, UINT msg, WPARAM wp, LPARAM l
             Item* i = d->CtlType == ODT_MENU ? Known(d->itemData) : nullptr;
             if (!i && d->CtlType == ODT_MENU) return *done = DrawDominos(win, w, wp, lp), true;
             if (!i) return false;
-            DrawItem(d, *i);
+            i->bar ? DrawInPlugin(w, d, *i) : DrawItem(d, *i);
             return *done = TRUE, true;
         }
         case WM_MENUCHAR:
