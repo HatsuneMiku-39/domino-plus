@@ -429,6 +429,9 @@ static BOOL WINAPI MyPeekMessageW(MSG* m, HWND w, UINT a, UINT b, UINT r) { Show
 static LRESULT WINAPI MyDispatchMessageA(const MSG* m) { MSG r = Given(m); return DispatchMessageA(&r); }
 static LRESULT WINAPI MyDispatchMessageW(const MSG* m) { MSG r = Given(m); return DispatchMessageW(&r); }
 
+static BOOL WINAPI MyIsDialogMessageA(HWND w, MSG* m) { MSG r = Given(m); return IsDialogMessageA(w, &r); }   // passes it on itself
+static BOOL WINAPI MyIsDialogMessageW(HWND w, MSG* m) { MSG r = Given(m); return IsDialogMessageW(w, &r); }
+
 static LPARAM Sent(HWND w, UINT msg, LPARAM lp) { return (MouseInside(msg) || MouseOnScreen(msg)) && Larger(w) ? MouseToReal(w, msg, lp) : lp; }
 static LRESULT WINAPI MySendMessageA(HWND w, UINT m, WPARAM wp, LPARAM lp) { return SendMessageA(w, m, wp, Sent(w, m, lp)); }
 static LRESULT WINAPI MySendMessageW(HWND w, UINT m, WPARAM wp, LPARAM lp) { return SendMessageW(w, m, wp, Sent(w, m, lp)); }
@@ -526,7 +529,7 @@ static const struct { const char* name; void* ours; } kHooks[] = {
     MINE(ChildWindowFromPoint), MINE(RealChildWindowFromPoint), MINE(DragDetect), MINE(MonitorFromPoint), MINE(MonitorFromRect), MINE(GetMonitorInfoA),
     MINE(GetMonitorInfoW), MINE(GetSystemMetrics), MINE(SystemParametersInfoA), MINE(SystemParametersInfoW), MINE(TrackPopupMenu), MINE(TrackPopupMenuEx),
     MINE(SetScrollInfo), MINE(SetScrollPos), MINE(SetScrollRange), MINE(EnableScrollBar), MINE(GetScrollInfo), MINE(CreateCaret), MINE(MessageBoxA), MINE(MessageBoxW), MINE(SetCaretPos), MINE(GetCaretPos), MINE(GetMessageA), MINE(GetMessageW), MINE(PeekMessageA), MINE(PeekMessageW),
-    MINE(DispatchMessageA), MINE(DispatchMessageW), MINE(SendMessageA), MINE(SendMessageW), MINE(PostMessageA), MINE(PostMessageW),
+    MINE(DispatchMessageA), MINE(DispatchMessageW), MINE(IsDialogMessageA), MINE(IsDialogMessageW), MINE(SendMessageA), MINE(SendMessageW), MINE(PostMessageA), MINE(PostMessageW),
     MINE(DefWindowProcA), MINE(DefWindowProcW), MINE(CallWindowProcA), MINE(CallWindowProcW), MINE(SetWindowLongPtrA), MINE(SetWindowLongPtrW),
     MINE(GetWindowLongPtrA), MINE(GetWindowLongPtrW), MINE(CreateDialogIndirectParamA), MINE(CreateDialogIndirectParamW), MINE(CreateWindowExA),
     MINE(CreateWindowExW), MINE(BeginBufferedAnimation), MINE(GetProcAddress)};
