@@ -16,8 +16,9 @@ static bool ThemeFile(const char* name, char (&file)[MAX_PATH]) {
 }
 
 namespace themewindow {
-static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // Dark stays as it is: changes go to My theme
-enum { ID_THEME = 100, ID_NOTE, ID_COLOR = 200 };
+static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // Dark stays as it is: changes go to a new theme
+enum { ID_THEME = 100, ID_NOTE, ID_SAVE_AS, ID_NAME, ID_COLOR = 200 };
+static const int kLongestName = 40;
 
 struct State {
     const char* ini;                                   // Domino Link's settings
@@ -39,6 +40,7 @@ static HWND Add(HWND to, const char* cls, const char* text, DWORD style, int x, 
 
 static void ShowChoice(HWND w) {                       // the chosen theme, in the window and in Domino
     bool restart = g.name.empty() ? g_on : !g_on;
+    EnableWindow(GetDlgItem(w, ID_SAVE_AS), !g.name.empty());
     SetDlgItemTextA(w, ID_NOTE, restart ? "Restart Domino to see it." : "");
     for (int i = 0; i < _countof(kParts); i++) {
         EnableWindow(GetDlgItem(w, ID_COLOR + i), !g.name.empty());
@@ -68,6 +70,17 @@ static void FillThemes(HWND w) {
     SendMessageA(list, CB_SETCURSEL, i < 0 ? 0 : i, 0);
 }
 
+static bool Exists(const char* name) {
+    char file[MAX_PATH];
+    return ThemeFile(name, file) && GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES;
+}
+
+static std::string FreeName() {                        // My theme, My theme 2, ...
+    std::string name = kOwn;
+    for (int i = 2; Exists(name.c_str()); i++) name = std::string(kOwn) + " " + std::to_string(i);
+    return name;
+}
+
 static void PickColor(HWND w, int part) {
     static COLORREF own[16];
     Pixel& color = g.theme.*kParts[part].color;
@@ -82,28 +95,94 @@ static void PickColor(HWND w, int part) {
     Greys(g.theme, g.theme.background);
     g.changed = true;
     if (g.name == kDark) {
-        g.name = kOwn;
+        g.name = FreeName();
         FillThemes(w);
     }
     ShowChoice(w);
 }
 
-static bool Save(HWND w) {
-    if (g.changed && !g.name.empty()) {
-        char file[MAX_PATH], dir[MAX_PATH], value[8];
-        if (!ThemeFile(g.name.c_str(), file)) return false;
+static bool WriteTheme(HWND w, const char* name) {
+    char file[MAX_PATH], dir[MAX_PATH], value[8];
+    bool ok = ThemeFile(name, file);
+    if (ok) {
         strcpy_s(dir, file);
         *strrchr(dir, '\\') = 0;
         CreateDirectoryA(dir, nullptr);
-        for (auto& p : kParts) {
-            sprintf_s(value, "%06lX", g.theme.*p.color & 0xFFFFFF);
-            if (WritePrivateProfileStringA("Theme", p.key, value, file)) continue;
-            MessageBoxA(w, "The theme can't be saved in Domino's folder.", "Domino+", MB_ICONWARNING);
-            return false;
-        }
     }
+    for (auto& p : kParts) {
+        sprintf_s(value, "%06lX", g.theme.*p.color & 0xFFFFFF);
+        ok = ok && WritePrivateProfileStringA("Theme", p.key, value, file);
+    }
+    if (!ok) MessageBoxA(w, "The theme can't be saved in Domino's folder.", "Domino+", MB_ICONWARNING);
+    return ok;
+}
+
+static bool Save(HWND w) {
+    if (g.changed && !g.name.empty() && !WriteTheme(w, g.name.c_str())) return false;
     WritePrivateProfileStringA("Look", "Theme", g.name.empty() ? nullptr : g.name.c_str(), g.ini);
     return true;
+}
+
+static bool GoodName(HWND w, std::string* name) {      // false: the user was told or said no
+    size_t from = name->find_first_not_of(" "), to = name->find_last_not_of(" .");
+    *name = from == std::string::npos || to == std::string::npos || to < from ? "" : name->substr(from, to - from + 1);
+    if (name->empty() || name->find_first_of("\\/:*?\"<>|") != std::string::npos) {
+        MessageBoxA(w, "Type a name without \\ / : * ? \" < > |", "Domino+", MB_ICONWARNING);
+        return false;
+    }
+    if (!_stricmp(name->c_str(), kNormal) || !_stricmp(name->c_str(), kDark)) {
+        MessageBoxA(w, "Domino+ has a theme with this name. Choose another one.", "Domino+", MB_ICONWARNING);
+        return false;
+    }
+    return !Exists(name->c_str()) || MessageBoxA(w, "There is a theme with this name. Replace it?", "Domino+", MB_YESNO | MB_ICONQUESTION) == IDYES;
+}
+
+static INT_PTR CALLBACK NameProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INITDIALOG) {
+        SetWindowLongPtrA(w, DWLP_USER, lp);
+        Add(w, "STATIC", "&Name:", SS_CENTERIMAGE, 8, 8, 28, 12, -1);
+        HWND edit = Add(w, "EDIT", ((std::string*)lp)->c_str(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 38, 8, 114, 12, ID_NAME);
+        Add(w, "BUTTON", "Save", BS_DEFPUSHBUTTON | WS_TABSTOP, 48, 28, 50, 14, IDOK);
+        Add(w, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 102, 28, 50, 14, IDCANCEL);
+        SendMessageA(edit, EM_LIMITTEXT, kLongestName, 0);
+        SendMessageA(edit, EM_SETSEL, 0, -1);
+        SetFocus(edit);
+        return FALSE;
+    }
+    if (msg != WM_COMMAND) return FALSE;
+    if (LOWORD(wp) == IDCANCEL) EndDialog(w, IDCANCEL);
+    if (LOWORD(wp) == IDOK) {
+        char text[kLongestName + 1];
+        GetDlgItemTextA(w, ID_NAME, text, sizeof text);
+        std::string name = text;
+        if (GoodName(w, &name)) {
+            *(std::string*)GetWindowLongPtrA(w, DWLP_USER) = name;
+            EndDialog(w, IDOK);
+        }
+    }
+    return TRUE;
+}
+
+static INT_PTR Open(HWND owner, const wchar_t* title, short width, short height, DLGPROC proc, LPARAM param) {
+    struct { DLGTEMPLATE d; WORD menu, cls, title, size; wchar_t font[13]; } box = {
+        {WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER | DS_SETFONT, 0, 0, 0, 0, width, height}, 0, 0, 0, 8, L"MS Shell Dlg"};
+    struct Start { const wchar_t* title; DLGPROC proc; LPARAM param; } start = {title, proc, param};
+    return DialogBoxIndirectParamA(GetModuleHandleA(nullptr), &box.d, owner, [](HWND w, UINT msg, WPARAM wp, LPARAM lp) -> INT_PTR {
+        if (msg != WM_INITDIALOG) return FALSE;
+        auto s = (Start*)lp;
+        SetWindowTextW(w, s->title);
+        SetWindowLongPtrA(w, DWLP_DLGPROC, (LONG_PTR)s->proc);
+        return s->proc(w, msg, wp, s->param);
+    }, (LPARAM)&start);
+}
+
+static void SaveAs(HWND w) {                           // right away: the new theme stays, also after Cancel
+    std::string name = g.changed ? g.name : FreeName();
+    if (Open(w, L"Save theme as", 160, 50, NameProc, (LPARAM)&name) != IDOK || !WriteTheme(w, name.c_str())) return;
+    g.name = name;
+    g.changed = false;
+    FillThemes(w);
+    ShowChoice(w);
 }
 
 static void DrawColor(const DRAWITEMSTRUCT& d) {
@@ -131,6 +210,7 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             Add(w, "BUTTON", kParts[i].label, BS_OWNERDRAW | WS_TABSTOP, x, y, 22, 11, ID_COLOR + i);
             Add(w, "STATIC", kParts[i].label, SS_CENTERIMAGE, x + 27, y, 92, 11, -1);
         }
+        Add(w, "BUTTON", "&Save as...", BS_PUSHBUTTON | WS_TABSTOP, 8, 172, 58, 14, ID_SAVE_AS);
         Add(w, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 138, 172, 50, 14, IDOK);
         Add(w, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 192, 172, 50, 14, IDCANCEL);
         FillThemes(w);
@@ -155,6 +235,8 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         ShowChoice(w);
     } else if (id >= ID_COLOR && id < ID_COLOR + (int)_countof(kParts) && HIWORD(wp) == BN_CLICKED) {
         PickColor(w, id - ID_COLOR);
+    } else if (id == ID_SAVE_AS) {
+        SaveAs(w);
     } else if (id == IDOK) {
         if (Save(w)) EndDialog(w, IDOK);
     } else if (id == IDCANCEL) {
@@ -173,7 +255,5 @@ extern "C" __declspec(dllexport) void DominoThemesWindow(HWND owner, const char*
     g.ini = ini;
     g.before = g_theme;
     if (name[0] && ThemeFile(name, file) && ReadTheme(file, &g.theme)) g.name = name;
-    struct { DLGTEMPLATE d; WORD menu, cls; wchar_t title[6]; WORD size; wchar_t font[13]; } box = {
-        {WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER | DS_SETFONT, 0, 0, 0, 0, 250, 194}, 0, 0, L"Theme", 8, L"MS Shell Dlg"};
-    DialogBoxIndirectParamA(GetModuleHandleA(nullptr), &box.d, owner, Proc, 0);
+    Open(owner, L"Theme", 250, 194, Proc, 0);
 }
