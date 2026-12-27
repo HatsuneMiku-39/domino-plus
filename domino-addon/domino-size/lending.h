@@ -157,6 +157,38 @@ static HDC Lend(HWND w, What what, DWORD flags = 0) {
     return dc;
 }
 
+// At sizes like 150 % a dot of the screen at the left or upper edge of a window can be half its own and half of the
+// window around it. It is that window's, so it has to be shown there too.
+static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& picture) {   // changed: inside of w
+    if (g_percent % 100 == 0 || (changed.left > 0 && changed.top > 0)) return;
+    POINT o = Origin(root);
+    auto strips = [&](HDC dc, const RECT& n, const RECT& r, int realW, int realH) {
+        int x = n.left - o.x, y = n.top - o.y, width = max(1L, n.right - n.left), height = max(1L, n.bottom - n.top);
+        if (r.top > 0 && r.top * g_percent % 100) Show(dc, picture, x, y, width, height, {r.left - 1, r.top - 1, r.right, r.top}, realW, realH);
+        if (r.left > 0 && r.left * g_percent % 100) Show(dc, picture, x, y, width, height, {r.left - 1, r.top - 1, r.left, r.bottom}, realW, realH);
+    };
+    RECT n = NormalWindow(w), in = Inside(w), r = changed, a, c;
+    OffsetRect(&r, in.left - n.left, in.top - n.top);
+    GetWindowRect(w, &a);
+    GetClientRect(w, &c);
+    MapWindowPoints(w, nullptr, (POINT*)&c, 2);
+    if (IsPart(w) && (in.left != n.left || in.top != n.top)) {   // its border
+        HDC dc = GetWindowDC(w);
+        ExcludeClipRect(dc, c.left - a.left, c.top - a.top, c.right - a.left, c.bottom - a.top);
+        strips(dc, n, r, a.right - a.left, a.bottom - a.top);
+        ReleaseDC(w, dc);
+    }
+    if (!IsPart(w) || (r.left > 0 && r.top > 0)) return;
+    HWND parent = GetAncestor(w, GA_PARENT);
+    RECT around = Inside(parent);
+    OffsetRect(&r, n.left - around.left, n.top - around.top);
+    GetClientRect(parent, &c);
+    HDC dc = GetDCEx(parent, nullptr, DCX_CACHE | DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS);
+    strips(dc, around, r, c.right, c.bottom);
+    ReleaseDC(parent, dc);
+    ShowEdges(parent, r, root, picture);
+}
+
 static void ShowLoan(Loan* loan, const RECT& changed) {
     HWND w = loan->window;
     Window* win = Find(loan->root);
@@ -173,6 +205,9 @@ static void ShowLoan(Loan* loan, const RECT& changed) {
         ExcludeClipRect(dc, c.left - r.left, c.top - r.top, c.right - r.left, c.bottom - r.top);
         Show(dc, win->picture, n.left - o.x, n.top - o.y, loan->w, loan->h, changed, r.right - r.left, r.bottom - r.top);
         ReleaseDC(w, dc);
+        RECT in = Inside(w), inside = changed;
+        OffsetRect(&inside, n.left - in.left, n.top - in.top);
+        ShowEdges(w, inside, loan->root, win->picture);
         return;
     }
     RECT n = Inside(w);
@@ -182,6 +217,7 @@ static void ShowLoan(Loan* loan, const RECT& changed) {
     Show(dc, win->picture, n.left - o.x, n.top - o.y, max(1L, n.right - n.left), max(1L, n.bottom - n.top), changed, c.right, c.bottom);
     if (loan->region) SelectClipRgn(dc, nullptr);
     ReleaseDC(w, dc);
+    ShowEdges(w, changed, loan->root, win->picture);
 }
 
 static bool Changed(HDC dc, RECT* r) {
