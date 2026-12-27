@@ -35,15 +35,20 @@ static bool NoteColor(Pixel c, Pixel* out) {
     return true;
 }
 
+static Pixel Chosen(Pixel Theme::*part, Pixel c) {     // Domino's own shades, unless the theme has another colour there
+    static const Theme normal = NormalTheme();
+    return g_theme.*part == normal.*part ? c : g_theme.*part;
+}
+
 static Pixel Fixed(Pixel c, bool grid) {
     switch (c) {
         case 0xFFFFFF: return g_theme.background;
         case 0xEDF3FE: return g_theme.rows;
         case 0xBAD2F2: return g_theme.rowLine;
-        case 0xAFAFAF: case 0xC3C3C3: case 0xCDCDCD: case 0xCCCCCC: return g_theme.grid;
+        case 0xAFAFAF: case 0xC3C3C3: case 0xCDCDCD: case 0xCCCCCC: return Chosen(&Theme::grid, c);
         case 0x000080: return g_theme.barLine;
-        case 0xC80000: case 0xFFFF7F: return grid ? g_theme.playLine : c;   // stopped; on a bar line
-        case 0x000000: return grid ? g_theme.barLine : g_theme.text;
+        case 0xC80000: case 0xFFFF7F: return grid ? Chosen(&Theme::playLine, c) : c;   // stopped; on a bar line
+        case 0x000000: return grid ? Chosen(&Theme::barLine, c) : g_theme.text;
     }
     Pixel note;
     if (grid && NoteColor(c, &note)) return note;
@@ -93,9 +98,9 @@ static void RecolorView(Pixel* p, int stride, int w, int h, bool grid) {
             Pixel out;
             if (fill[x]) {
                 back = grid && c == kNoteBlue ? kUntouched : grid ? c : c | 0x1000000;   // (black, but not 0)
-                out = grid && c == kNoteBlue ? g_theme.notes : grid && !c ? g_theme.selectedNote : g_theme.selection;   // on the ruler it isn't quite black
+                out = grid && c == kNoteBlue ? g_theme.notes : grid && !c ? g_theme.selectedNote : Chosen(&Theme::selection, c);   // on the ruler it isn't quite black
             } else if (back != kUntouched && back && c == (back & 0xFFFFFF)) {
-                out = g_theme.selection;               // between the letters
+                out = Chosen(&Theme::selection, c);    // between the letters
             } else if (back != kUntouched && back && end - x < 16 && end < w && (row[end] & 0xFFFFFF) == (back & 0xFFFFFF)) {
                 out = c == 0xFFFFFF ? 0xFFFFFF : c;
             } else if (ruler && (c == 0xF0F0F0 || c == 0)) {

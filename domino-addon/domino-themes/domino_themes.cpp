@@ -4,7 +4,8 @@
 //   * Domino's own windows: what they paint goes into a picture first, which is recoloured and then shown.
 //   * Windows' buttons, lists, toolbars and tabs in Domino: the same, or their own colour settings.
 //   * Menus and title bars: Windows' dark mode.
-// A theme is a small file in the "themes" folder next to Domino.exe. No theme chosen: this add-on does nothing.
+// A theme is a small file in the "themes" folder next to Domino.exe. With "Normal" all of this
+// is ready but passes everything on unchanged, so that a theme can be chosen without starting Domino again.
 #include "../common/domino.h"
 #include <dwmapi.h>
 #include <uxtheme.h>
@@ -22,10 +23,11 @@
 #include "controls.h"
 #include "menus.h"
 
-static bool g_on = false;                              // Domino was started with a theme
-
-static void UseTheme(const Theme& theme) {
+static void UseTheme(const Theme& theme, bool normal) {
+    bool swap = normal != g_normal;
+    g_normal = normal;
     g_theme = theme;
+    Greys(g_theme, theme.background);
     g_controls = g_tabs = g_titles = theme;
     Greys(g_controls, theme.field);
     Greys(g_tabs, Mix(theme.panel, theme.background, 1, 2));
@@ -33,18 +35,29 @@ static void UseTheme(const Theme& theme) {
         g_titles.grey[y] = y > (int)kPanelGrey ? Mix(theme.panel, theme.text, y - kPanelGrey, 255 - kPanelGrey)
                                                : Mix(theme.background, theme.panel, max(0, y - 0x80), kPanelGrey - 0x80);
     g_themeNumber++;
-    for (auto& w : g_windows) {
-        if (w.second.kind == kTree) TreeColors(w.first);
-        if (!(GetWindowLongPtrA(w.first, GWL_STYLE) & WS_CHILD))
-            RedrawWindow(w.first, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    MenuMode();
+    std::vector<HWND> all;
+    for (auto& w : g_windows) all.push_back(w.first);
+    for (HWND w : all) {
+        auto it = g_windows.find(w);
+        if (it == g_windows.end()) continue;
+        if (swap) SwapIcons(it->second, w);
+        Dress(it->second, w);
     }
+    if (normal) {                                      // no control has them any more
+        for (auto& i : g_icons) if (i.second) DestroyIcon(i.second);
+        g_icons.clear();
+    }
+    for (HWND w : all)
+        if (IsWindow(w) && !(GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD))
+            RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 #include "theme_window.h"
 
 // "Domino Size.dll" draws larger menus.
 extern "C" __declspec(dllexport) bool DominoThemesMenu(COLORREF* c) {   // background, text, chosen, greyed out, line, bar
-    if (!g_on) return false;
+    if (g_normal) return false;
     bool dark = g_theme.dark;
     c[0] = dark ? RGB(43, 43, 43) : ToColor(g_theme.panel);
     c[1] = dark ? RGB(255, 255, 255) : ToColor(g_theme.text);
@@ -67,18 +80,16 @@ static bool SettingsFile(char (&ini)[MAX_PATH]) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(instance);
-    char ini[MAX_PATH], name[100], file[MAX_PATH];
-    if (!SettingsFile(ini)) return TRUE;
-    GetPrivateProfileStringA("Look", "Theme", "", name, sizeof name, ini);
-    if (!name[0] || !ThemeFile(name, file)) return TRUE;
-    Theme theme;
-    if (!ReadTheme(file, &theme)) {
+    char ini[MAX_PATH], name[100] = "", file[MAX_PATH];
+    if (SettingsFile(ini)) GetPrivateProfileStringA("Look", "Theme", "", name, sizeof name, ini);
+    Theme theme = NormalTheme();
+    bool chosen = name[0] && ThemeFile(name, file);
+    if (chosen && !ReadTheme(file, &theme)) {
         Log("the theme %s can't be read", file);
-        return TRUE;
+        chosen = false;
     }
     UseDominoSize(instance);
-    UseTheme(theme);
-    g_on = true;
+    UseTheme(theme, !chosen);
     HookPainting();
     HookWindows();
     return TRUE;

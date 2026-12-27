@@ -13,6 +13,8 @@ struct Themed {
     WNDPROC proc;
     bool unicode;
     Kind kind;
+    bool dark, darkTitle;                              // has Windows' dark scroll bars, or title bar
+    LRESULT back, text;                                // a tree's own colours
 };
 static std::unordered_map<HWND, Themed> g_windows;     // only used by Domino's main thread
 static HHOOK g_hook;
@@ -179,6 +181,7 @@ static LRESULT CALLBACK ThemedProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (g_normal) return Old(t, w, msg, wp, lp);
     switch (msg) {
         case WM_PAINT:
             if (t.kind != kRedraw || wp) break;
@@ -265,13 +268,58 @@ static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 
 static void TitleBar(HWND w) {
     static auto set = (decltype(&DwmSetWindowAttribute))GetProcAddress(LoadLibraryA("dwmapi.dll"), "DwmSetWindowAttribute");
-    BOOL dark = g_theme.dark;
+    BOOL dark = !g_normal && g_theme.dark;
     if (set && FAILED(set(w, 20, &dark, sizeof dark))) set(w, 19, &dark, sizeof dark);   // 19: Windows 10 before 2004
 }
 
-static void TreeColors(HWND w) {
-    SendMessageA(w, TVM_SETBKCOLOR, 0, Mapped(COLOR_WINDOW));
-    SendMessageA(w, TVM_SETTEXTCOLOR, 0, Mapped(COLOR_WINDOWTEXT));
+// The controls keep their icons: with a theme the marked copies, without one Domino's.
+static void SwapIcons(const Themed& t, HWND w) {
+    if (t.kind != kRedraw) return;
+    static const struct { const char* cls; UINT get, set; int first, last; } kLists[] = {
+        {"ToolbarWindow32", TB_GETIMAGELIST, TB_SETIMAGELIST, 0, 0}, {"ToolbarWindow32", TB_GETHOTIMAGELIST, TB_SETHOTIMAGELIST, 0, 0},
+        {"ToolbarWindow32", TB_GETDISABLEDIMAGELIST, TB_SETDISABLEDIMAGELIST, 0, 0}, {"SysListView32", LVM_GETIMAGELIST, LVM_SETIMAGELIST, 0, 2},
+        {"SysTabControl32", TCM_GETIMAGELIST, TCM_SETIMAGELIST, 0, 0}, {"SysHeader32", HDM_GETIMAGELIST, HDM_SETIMAGELIST, 0, 1}};
+    std::string cls = ClassOf(w);
+    LRESULT done;
+    for (auto& s : kLists)
+        for (int i = s.first; i <= s.last && !_stricmp(cls.c_str(), s.cls); i++) {
+            auto list = (HIMAGELIST)Old(t, w, s.get, i, 0);
+            if (!list) continue;
+            if (g_normal) Old(t, w, s.set, i, (LPARAM)(IsGreyedList(list) ? nullptr : OriginalList(list)));
+            else if (!IsGreyedList(list) && OriginalList(list) == list) Icons(t, w, s.set, i, (LPARAM)list, &done);
+        }
+    bool button = !_stricmp(cls.c_str(), "Button");
+    if (!button && _stricmp(cls.c_str(), "Static")) return;
+    if (!button && (GetWindowLongPtrA(w, GWL_STYLE) & SS_TYPEMASK) != SS_ICON) return;
+    auto icon = (HICON)Old(t, w, button ? BM_GETIMAGE : STM_GETIMAGE, IMAGE_ICON, 0);
+    if (!icon) return;
+    HICON other = nullptr;
+    for (auto& i : g_icons)
+        if (i.second == icon) other = i.first;         // Domino's icon for our copy
+    if (!g_normal && !other) other = g_icons.count(icon) ? g_icons[icon] : MarkedIcon(icon);
+    else if (!g_normal) return;
+    if (other) Old(t, w, button ? BM_SETIMAGE : STM_SETIMAGE, IMAGE_ICON, (LPARAM)other);
+}
+
+// What Windows itself draws darker or in other colours.
+static void Dress(Themed& t, HWND w) {
+    static auto setTheme = (decltype(&SetWindowTheme))GetProcAddress(LoadLibraryA("uxtheme.dll"), "SetWindowTheme");
+    bool dark = !g_normal && g_theme.dark && (t.kind == kTree || GetWindowLongPtrA(w, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL) ||
+                                             strstr("ListBox ComboLBox SysListView32", ClassOf(w).c_str()));
+    if (setTheme && dark != t.dark) setTheme(w, dark ? L"DarkMode_Explorer" : nullptr, nullptr);   // dark scroll bars
+    t.dark = dark;
+    if (t.kind == kTree) {
+        Old(t, w, TVM_SETBKCOLOR, 0, g_normal ? t.back : (LPARAM)Mapped(COLOR_WINDOW));
+        Old(t, w, TVM_SETTEXTCOLOR, 0, g_normal ? t.text : (LPARAM)Mapped(COLOR_WINDOWTEXT));
+    }
+    dark = !g_normal && g_theme.dark;
+    if (GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD || dark == t.darkTitle) return;
+    t.darkTitle = dark;
+    TitleBar(w);
+    if (!IsWindowVisible(w)) return;
+    bool active = GetActiveWindow() == w;              // Windows only draws the title again when this changes
+    SendMessageA(w, WM_NCACTIVATE, !active, 0);
+    SendMessageA(w, WM_NCACTIVATE, active, 0);
 }
 
 static void AddTheme(HWND w) {
@@ -281,13 +329,9 @@ static void AddTheme(HWND w) {
     auto old = (WNDPROC)(unicode ? SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)&ThemedProc)
                                  : SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)&ThemedProc));
     if (!old) return;
-    g_windows[w] = {old, unicode, kind};
-    static auto setTheme = (decltype(&SetWindowTheme))GetProcAddress(LoadLibraryA("uxtheme.dll"), "SetWindowTheme");
-    if (g_theme.dark && setTheme && (kind == kTree || GetWindowLongPtrA(w, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL) ||
-                                     strstr("ListBox ComboLBox SysListView32", ClassOf(w).c_str())))
-        setTheme(w, L"DarkMode_Explorer", nullptr);    // dark scroll bars
-    if (kind == kTree) TreeColors(w);
-    if (!(GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD)) TitleBar(w);
+    Themed& t = g_windows[w] = {old, unicode, kind, false, false, -1, -1};
+    if (kind == kTree) t.back = Old(t, w, TVM_GETBKCOLOR, 0, 0), t.text = Old(t, w, TVM_GETTEXTCOLOR, 0, 0);
+    if (!g_normal) Dress(t, w);
 }
 
 static LRESULT CALLBACK WindowMade(int code, WPARAM wp, LPARAM lp) {

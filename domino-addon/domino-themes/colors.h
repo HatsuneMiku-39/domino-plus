@@ -2,6 +2,7 @@
 //
 // Only what has no colour of its own changes: white, grey and black become the theme's Background, Panel and Text.
 // Colours (notes, bars, marks) stay as they are, and so do Domino's icons and piano keys.
+// "Normal" is a theme too: with it nothing is recoloured, and a theme made from it starts with Domino's own colours.
 #pragma once
 #include <windows.h>
 #include <stdio.h>
@@ -61,6 +62,20 @@ static bool ReadColor(const char* file, const char* key, Pixel* color) {   // "1
     if (end - p != 6 || *end) return false;
     *color = v;
     return true;
+}
+
+static Theme NormalTheme() {
+    Theme t = {};
+    t.panel = t.ruler = 0xF0F0F0;
+    t.panelLine = 0xA0A0A0;
+    t.field = t.background = t.whiteKeys = 0xFFFFFF;
+    t.rows = 0xEDF3FE;
+    t.rowLine = 0xBAD2F2;
+    t.grid = 0xAFAFAF;
+    t.barLine = 0x000080;
+    t.playLine = 0xC80000;
+    t.selection = t.notes = kNoteBlue;                 // the rest is black
+    return t;
 }
 
 static void Greys(Theme& t, Pixel white) {             // white: what Domino's white becomes

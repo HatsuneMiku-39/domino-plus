@@ -5,6 +5,7 @@
 
 static int g_themeNumber = 0;                          // +1 for every change of these:
 static Theme g_theme;                                  // Domino's own views
+static bool g_normal = true;                           // no theme chosen: Domino draws as always
 static Theme g_controls;                               // the same for controls: white is Field
 static Theme g_titles;                                 // and for titles: white letters on grey
 static Theme g_tabs;                                   // and for tabs, where Domino mixes white and grey dots
@@ -58,6 +59,7 @@ static bool OnScreen(HDC dc) {                         // not a picture in memor
     static auto window = size ? (bool (*)(HDC))GetProcAddress(size, "DominoSizeWindowDC") : nullptr;
     return GetObjectType(dc) == OBJ_DC || (window && window(dc));
 }
+static bool Recolored(HDC dc) { return !g_normal && OnScreen(dc); }
 
 class Buffer {
 public:
