@@ -514,6 +514,8 @@ static HWND WINAPI MyCreateWindowExW(DWORD ex, LPCWSTR c, LPCWSTR t, DWORD s, in
 }
 static void* WINAPI MyBeginBufferedAnimation() { return nullptr; }   // these draw past us
 
+static FARPROC WINAPI MyGetProcAddress(HMODULE m, LPCSTR name);   // Domino asks for the screens this way
+
 #define MINE(name) {#name, (void*)&My##name}
 static const struct { const char* name; void* ours; } kHooks[] = {
     MINE(BeginPaint), MINE(EndPaint), MINE(GetDC), MINE(GetWindowDC), MINE(GetDCEx), MINE(ReleaseDC), MINE(ScrollDC), MINE(SelectClipRgn), MINE(ExtSelectClipRgn), MINE(InvalidateRect),
@@ -527,7 +529,14 @@ static const struct { const char* name; void* ours; } kHooks[] = {
     MINE(DispatchMessageA), MINE(DispatchMessageW), MINE(SendMessageA), MINE(SendMessageW), MINE(PostMessageA), MINE(PostMessageW),
     MINE(DefWindowProcA), MINE(DefWindowProcW), MINE(CallWindowProcA), MINE(CallWindowProcW), MINE(SetWindowLongPtrA), MINE(SetWindowLongPtrW),
     MINE(GetWindowLongPtrA), MINE(GetWindowLongPtrW), MINE(CreateDialogIndirectParamA), MINE(CreateDialogIndirectParamW), MINE(CreateWindowExA),
-    MINE(CreateWindowExW), MINE(BeginBufferedAnimation)};
+    MINE(CreateWindowExW), MINE(BeginBufferedAnimation), MINE(GetProcAddress)};
+
+static FARPROC WINAPI MyGetProcAddress(HMODULE m, LPCSTR name) {
+    FARPROC f = GetProcAddress(m, name);
+    if (f && ((ULONG_PTR)name >> 16) && InImage(_ReturnAddress()) && m == GetModuleHandleA("user32.dll"))
+        for (auto& h : kHooks) if (!strcmp(h.name, name)) return (FARPROC)h.ours;
+    return f;
+}
 
 // A module gets our functions instead of Windows', only in memory.
 static int Adopt(HMODULE module) {

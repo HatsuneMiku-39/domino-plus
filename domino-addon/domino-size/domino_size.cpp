@@ -47,9 +47,21 @@ static int Setting() {
 static void CopyLayout() {
     char dir[MAX_PATH], user[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
     if (!Folder(dir, user)) return;
-    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
-    for (auto name : {"%s\\Window%dx%d.ini", "%s\\WindowBar%dx%d.dat"})
-        if (_snprintf_s(from, _TRUNCATE, name, user, w, h) > 0 && _snprintf_s(to, _TRUNCATE, name, user, Normal(w), Normal(h)) > 0) CopyFileA(from, to, TRUE);
+    int real[] = {GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)}, normal[] = {Normal(real[0]), Normal(real[1])};
+    for (auto name : {"%s\\Window%dx%d.ini", "%s\\WindowBar%dx%d.dat"}) {
+        if (_snprintf_s(from, _TRUNCATE, name, user, real[0], real[1]) < 0 || _snprintf_s(to, _TRUNCATE, name, user, normal[0], normal[1]) < 0) return;
+        if (!CopyFileA(from, to, TRUE) || !strstr(name, ".dat")) continue;
+        // The toolbars: version, screen, bars. For another screen Domino would move them.
+        HANDLE f = CreateFileA(to, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        int head[3];
+        DWORD n;
+        if (ReadFile(f, head, sizeof head, &n, nullptr) && n == sizeof head && !memcmp(head + 1, real, sizeof real)) {
+            SetFilePointer(f, 4, nullptr, FILE_BEGIN);
+            WriteFile(f, normal, sizeof normal, &n, nullptr);
+        }
+        CloseHandle(f);
+    }
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
