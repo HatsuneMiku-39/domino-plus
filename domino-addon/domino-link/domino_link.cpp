@@ -39,10 +39,12 @@ struct Settings {
     int unit = 1;        // 0 = 16th notes, 1 = beats (quarter notes)
     int sendTempo = 1;   // send the tempo to FL Studio
     int offset = 0;      // recording offset in ms: 0 for FL Studio 2026, about 50 for FL Studio 21
+    int size = 100;      // of Domino in %, for "Domino Size.dll"
     bool plugin = false; // FL Studio's Domino Window plugin opens this Domino (kept in the registry)
 };
 static const int kMaxOffset = 500;
 static Settings g_set, g_pending;
+static int g_startSize = 100;        // the size Domino started with
 static char g_ini[MAX_PATH];        // DominoLink.ini
 static char g_syncIni[MAX_PATH];    // Domino's MidiSync.ini (for the time code port)
 static bool g_newProfile = false;   // Domino has no settings for this Windows user yet
@@ -76,6 +78,9 @@ static void LoadSettings() {
     if (g_set.amount > 64) g_set.amount = 64;
     if (g_set.unit != 0) g_set.unit = 1;
     g_set.sendTempo = g_set.sendTempo ? 1 : 0;
+    g_set.size = GetPrivateProfileIntA("Look", "Size", 100, g_ini);
+    if (g_set.size < 100 || g_set.size > 300) g_set.size = 100;
+    g_startSize = g_set.size;
 }
 
 static void SaveSettings() {
@@ -86,6 +91,8 @@ static void SaveSettings() {
     WritePrivateProfileStringA("Tempo", "Send", g_set.sendTempo ? "1" : "0", g_ini);
     sprintf_s(v, "%d", g_set.offset);
     WritePrivateProfileStringA("Recording", "OffsetMs", v, g_ini);
+    sprintf_s(v, "%d", g_set.size);
+    WritePrivateProfileStringA("Look", "Size", g_set.size == 100 ? nullptr : v, g_ini);
 }
 
 // ----------------------------------------------------------------------- Domino's internals --
