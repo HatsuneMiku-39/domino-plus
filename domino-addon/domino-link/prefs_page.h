@@ -6,7 +6,7 @@
 // title and shows its own; when another one is chosen, it puts them back first and lets Domino go on.
 #pragma once
 
-enum { ID_AMOUNT = 0x7D42, ID_SPIN, ID_UNIT, ID_TEMPO, ID_PLUGIN = 0x7D47, ID_OFFSET = 0x7D49, ID_OFFSET_SPIN, ID_LOOP_GET, ID_LOOP_SETUP, ID_LOOP_CHECK, ID_LOOP_UNDO, ID_LOOP_TITLE, ID_KEYBOARD };
+enum { ID_AMOUNT = 0x7D42, ID_SPIN, ID_UNIT, ID_TEMPO, ID_PLUGIN = 0x7D47, ID_OFFSET = 0x7D49, ID_OFFSET_SPIN, ID_LOOP_GET, ID_LOOP_SETUP, ID_LOOP_CHECK, ID_LOOP_UNDO, ID_LOOP_TITLE, ID_KEYBOARD, ID_THEME };
 enum { ID_PAGES = 1007, ID_PAGE_PLACE = 1009 };
 static const UINT kShowOurPage = WM_APP + 0x3D2;
 static const char* const kRootProc = "DominoLinkPrefsProc";
@@ -22,6 +22,13 @@ static void UseKeyboard(const std::string& name);
 static std::vector<std::string> g_keyboards;
 static int g_keyboard = 0, g_newKeyboard = 0;
 static bool g_moveKeyboard = false;   // OK was pressed: once the Preferences are closed
+
+// "Domino Themes.dll" has its own window. It is an add-on that may be missing.
+typedef void (*ThemesWindowFn)(HWND owner, const char* ini);
+static ThemesWindowFn ThemesWindow() {
+    HMODULE m = GetModuleHandleA("Domino Themes.dll");
+    return m ? (ThemesWindowFn)GetProcAddress(m, "DominoThemesWindow") : nullptr;
+}
 
 static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) return FALSE;
@@ -58,6 +65,8 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
         g_pending.plugin = SendMessageA((HWND)lp, BM_GETCHECK, 0, 0) == BST_CHECKED;
     } else if (id >= ID_LOOP_GET && id <= ID_LOOP_UNDO && code == BN_CLICKED) {   // these work right away, not with OK
         (id == ID_LOOP_GET ? loop::Download : id == ID_LOOP_SETUP ? loop::SetUp : id == ID_LOOP_CHECK ? loop::Check : loop::Undo)(g_prefRoot, GetDlgItem(page, ID_LOOP_TITLE));
+    } else if (id == ID_THEME && code == BN_CLICKED) {
+        ThemesWindow()(g_prefRoot, g_ini);
     }
     return FALSE;
 }
@@ -99,7 +108,8 @@ static void FillPage() {
     SetWindowTextA(AddControl(L"BUTTON", L"", BS_GROUPBOX, 0, 150, 257, 32, ID_LOOP_TITLE), loop::kTitle);
     const wchar_t* loopButtons[] = {L"Down&load", L"Set &up", L"Chec&k", L"U&ndo setup"};
     for (int i = 0; i < 4; i++) AddControl(L"BUTTON", loopButtons[i], BS_PUSHBUTTON | WS_TABSTOP, 8 + 61 * i, 162, 58, 14, ID_LOOP_GET + i);
-    AddControl(L"STATIC", L"Domino+ " DOMINO_PLUS_VERSION, 0, 2, 188, 254, 10);
+    AddControl(L"STATIC", L"Domino+ " DOMINO_PLUS_VERSION, 0, 2, 188, 100, 10);
+    if (ThemesWindow()) AddControl(L"BUTTON", L"&Theme...", BS_PUSHBUTTON | WS_TABSTOP, 191, 186, 58, 14, ID_THEME);
     g_keyboards = KeyboardChoices(&g_keyboard);
     g_newKeyboard = g_keyboard;
     g_moveKeyboard = false;

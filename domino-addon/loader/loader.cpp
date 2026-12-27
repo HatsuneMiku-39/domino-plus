@@ -2,7 +2,7 @@
 //
 // Domino.exe stays as it is. It uses the system's version.dll, and Windows takes the one next to the program first,
 // so this one is loaded. It passes those functions on unchanged (proxy_stubs.asm) and loads our add-ons:
-//   * "addons\Domino Link.dll" when Domino starts.
+//   * "addons\Domino Themes.dll" and "addons\Domino Link.dll" when Domino starts.
 //   * "addons\Domino Live.dll" only when it is needed: the Domino Live plugin in FL Studio asks for it by setting
 //     the event Local\DominoLiveStart-<pid>. Without the plugin it is never loaded.
 // Each add-on can be deleted. Without version.dll, Domino is the plain one.
@@ -63,6 +63,7 @@ static DWORD WINAPI WaitForLive(LPVOID event) {
 static void LoadAddons() {
     if (g_loaded) return;
     g_loaded = true;
+    LoadAddon(L"Domino Themes.dll");                 // first: it has to see every window
     LoadAddon(L"Domino Link.dll");
     wchar_t path[MAX_PATH], name[64];
     if (!AddonPath(L"Domino Live.dll", path)) return;
