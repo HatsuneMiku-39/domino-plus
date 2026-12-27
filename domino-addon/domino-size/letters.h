@@ -1,0 +1,395 @@
+// Letters. Enlarged ones would be blurry, so the add-on remembers which letters Domino draws and where. When a picture
+// is shown larger, every letter that is still in it, dot by dot, is taken out and drawn again with a larger font.
+#pragma once
+#include <string>
+#include <unordered_set>
+
+struct Shape {                                         // how much of each dot a letter covers, for red, green and blue
+    int x = 0, y = 0, w = 0, h = 0;                    // from the letter's upper left corner
+    std::vector<Pixel> dots;
+};
+struct Glyph {
+    Shape low, high;
+    int width = 0;                                     // of the larger one, to the next letter
+};
+struct Font {
+    LOGFONTW is;
+    bool plain;                                        // Domino's pictures with 256 colours don't have smooth letters
+    HFONT low, high;
+    int base, highBase, height;                        // from the top to the line the letters stand on
+    std::unordered_map<int, Glyph> glyphs;
+};
+struct Letter {
+    int x, y;                                          // in the picture
+    int word, after;                                   // where its word starts, and how far it is from there on the screen
+    const Font* font;
+    const Glyph* glyph;
+    RECT clip;
+    Pixel color;                                       // as Domino wrote it, a theme may change it
+};
+typedef std::map<unsigned, Letter> Letters;            // by y and x
+struct Page { Letters letters; };
+static std::unordered_map<void*, Page> g_pages;        // a window's picture or one of Domino's own
+static std::vector<Font*> g_fonts;
+
+static HDC ScratchDC() {
+    static thread_local HDC dc = CreateCompatibleDC(nullptr);
+    return dc;
+}
+
+static Shape DrawShape(HFONT font, int code, int width, int height) {
+    Shape s;
+    int side = height, w = width + 2 * side, h = height + 2;
+    BITMAPINFO bi = {};
+    bi.bmiHeader = {sizeof bi.bmiHeader, w, -h, 1, 32};
+    Pixel* bits = nullptr;
+    HDC dc = ScratchDC();
+    HBITMAP b = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&bits, nullptr, 0);
+    if (!b) return s;
+    HGDIOBJ old = SelectObject(dc, b), oldFont = SelectObject(dc, font);
+    memset(bits, 0xFF, (size_t)w * h * 4);
+    SetTextColor(dc, 0);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextAlign(dc, TA_LEFT | TA_TOP);
+    wchar_t c = (wchar_t)code;
+    ExtTextOutW(dc, side, 1, code >> 16 ? ETO_GLYPH_INDEX : 0, nullptr, &c, 1, nullptr);
+    GdiFlush();
+    int x0 = w, y0 = h, x1 = 0, y1 = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            Pixel& p = bits[(size_t)y * w + x];
+            p = ~p & 0xFFFFFF;
+            if (p) x0 = min(x0, x), y0 = min(y0, y), x1 = max(x1, x + 1), y1 = max(y1, y + 1);
+        }
+    if (x0 < x1) {
+        s.x = x0 - side, s.y = y0 - 1, s.w = x1 - x0, s.h = y1 - y0;
+        for (int y = y0; y < y1; y++) s.dots.insert(s.dots.end(), bits + (size_t)y * w + x0, bits + (size_t)y * w + x1);
+    }
+    SelectObject(dc, oldFont);
+    SelectObject(dc, old);
+    DeleteObject(b);
+    return s;
+}
+
+static int g_tallest = 0;
+static Font* FontFor(const LOGFONTW& is, bool plain) {
+    for (Font* f : g_fonts) if (f->plain == plain && !memcmp(&f->is, &is, offsetof(LOGFONTW, lfFaceName)) && !wcscmp(f->is.lfFaceName, is.lfFaceName)) return f->low ? f : nullptr;
+    auto f = new Font{is, plain};
+    g_fonts.push_back(f);
+    if (is.lfEscapement || is.lfOrientation || g_fonts.size() > 200) return nullptr;
+    LOGFONTW lf = is;
+    if (plain) lf.lfQuality = NONANTIALIASED_QUALITY;
+    HFONT low = CreateFontIndirectW(&lf);
+    HDC dc = ScratchDC();
+    HGDIOBJ old = SelectObject(dc, low);
+    TEXTMETRICW m;
+    GetTextMetricsW(dc, &m);
+    f->base = m.tmAscent;
+    f->height = m.tmHeight;
+    g_tallest = max(g_tallest, f->height + 2);
+    static const wchar_t kSample[] = L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    SIZE room, wide;
+    GetTextExtentPoint32W(dc, kSample, _countof(kSample) - 1, &room);
+    lf = is;
+    lf.lfHeight = -MulDiv(m.tmHeight - m.tmInternalLeading, g_percent, 100);
+    lf.lfWidth = is.lfWidth ? MulDiv(is.lfWidth, g_percent, 100) : 0;
+    if (!(m.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR))) wcscpy_s(lf.lfFaceName, L"Microsoft Sans Serif");   // the old one only has a few sizes
+    f->high = CreateFontIndirectW(&lf);
+    SelectObject(dc, f->high);
+    for (int i = 0; i < 2 && GetTextExtentPoint32W(dc, kSample, _countof(kSample) - 1, &wide) && wide.cx * 100 > room.cx * (g_percent + 3); i++) {
+        lf.lfHeight++;                                 // too wide: a little smaller
+        SelectObject(dc, old);
+        DeleteObject(f->high);
+        SelectObject(dc, f->high = CreateFontIndirectW(&lf));
+    }
+    GetTextMetricsW(dc, &m);
+    f->highBase = m.tmAscent;
+    SelectObject(dc, old);
+    f->low = low;
+    return f;
+}
+
+static const Glyph* GlyphFor(Font* f, int code) {
+    auto it = f->glyphs.find(code);
+    if (it != f->glyphs.end()) return &it->second;
+    Glyph g;
+    HDC dc = ScratchDC();
+    wchar_t c = (wchar_t)code;
+    SIZE low = {}, high = {};
+    HGDIOBJ old = SelectObject(dc, f->low);
+    if (code >> 16) GetTextExtentPointI(dc, (WORD*)&c, 1, &low);
+    else GetTextExtentPoint32W(dc, &c, 1, &low);
+    SelectObject(dc, f->high);
+    if (code >> 16) GetTextExtentPointI(dc, (WORD*)&c, 1, &high);
+    else GetTextExtentPoint32W(dc, &c, 1, &high);
+    SelectObject(dc, old);
+    g.low = DrawShape(f->low, code, low.cx, low.cy);
+    g.high = DrawShape(f->high, code, high.cx, high.cy);
+    g.width = high.cx;
+    return &(f->glyphs[code] = std::move(g));
+}
+
+// Which picture a DC draws in, and where its first dot is there.
+static void ForgetPage(void* page) { g_pages.erase(page); }
+static bool PageOf(HDC dc, void** page, POINT* at, bool* plain) {
+    *at = {0, 0};
+    *plain = false;
+    if (Loan* l = LoanOf(dc)) {
+        *page = l->d.memory;
+        *at = {l->d.x, l->d.y};
+        return true;
+    }
+    if (GetObjectType(dc) != OBJ_MEMDC) return false;
+    HGDIOBJ b = GetCurrentObject(dc, OBJ_BITMAP);
+    BITMAP m;
+    if (!b || !GetObjectA(b, sizeof m, &m)) return false;
+    *plain = m.bmBitsPixel <= 8;
+    *page = b;
+    return true;
+}
+static Letters& LettersOf(void* page) {
+    static size_t many = 80;
+    if (g_pages.size() > many && !g_pages.count(page)) {   // forget the pictures Domino has deleted. It keeps some for long
+        std::unordered_set<void*> ours;
+        for (auto& w : g_all) ours.insert(w.second->picture.memory);
+        for (auto it = g_pages.begin(); it != g_pages.end();) it = ours.count(it->first) || GetObjectType(it->first) == OBJ_BITMAP ? ++it : g_pages.erase(it);
+        many = max((size_t)80, g_pages.size() * 2);
+    }
+    Page& p = g_pages[page];
+    if (p.letters.size() > 12000) p.letters.clear();
+    return p.letters;
+}
+static unsigned Key(int x, int y) { return (unsigned)(max(-32768, min(32767, y)) + 32768) << 16 | (x & 0xFFFF); }
+static Letters::iterator From(Letters& all, int top) { return all.lower_bound(Key(0, top - g_tallest - 4)); }   // the first ones that can reach there
+static Letters::iterator To(Letters& all, int bottom) { return all.upper_bound(Key(0xFFFF, bottom + 4)); }
+static void Remember(Letters& all, const Letter& l) {
+    auto r = all.emplace(Key(l.x, l.y), l);
+    if (r.second) return;
+    Letter& was = r.first->second;
+    RECT both;
+    if (was.glyph == l.glyph && was.word == l.word) UnionRect(&both, &was.clip, &l.clip);   // it comes in several pieces
+    else both = l.clip;
+    was = l;
+    was.clip = both;
+}
+
+// n characters from x, y in Domino's coordinates. dx: how wide each of them is.
+static void Wrote(HDC dc, int x, int y, UINT options, const RECT* clip, const wchar_t* s, int n, const int* dx, UINT align, const LOGFONTW* font) {
+    if (n <= 0 || n > 4000 || GetGraphicsMode(dc) != GM_COMPATIBLE || GetMapMode(dc) != MM_TEXT || (options & ETO_PDY)) return;
+    Lock lock;
+    void* page;
+    POINT at, start;
+    bool plain;
+    LOGFONTW lf = {};
+    if (!PageOf(dc, &page, &at, &plain) || (!font && !GetObjectW(GetCurrentObject(dc, OBJ_FONT), sizeof lf, &lf))) return;
+    Font* f = FontFor(font ? *font : lf, plain);
+    if (!f) return;
+    RECT visible;
+    if (GetClipBox(dc, &visible) == NULLREGION) return;
+    if ((options & ETO_CLIPPED) && clip && !IntersectRect(&visible, &visible, clip)) return;
+    LPtoDP(dc, (POINT*)&visible, 2);
+    OffsetRect(&visible, at.x, at.y);
+    std::vector<int> own;
+    int all = 0, extra = GetTextCharacterExtra(dc);
+    if (!dx) {
+        own.resize(n);
+        SIZE size;
+        HDC d = ScratchDC();
+        HGDIOBJ old = SelectObject(d, f->low);
+        if (options & ETO_GLYPH_INDEX) GetTextExtentExPointI(d, (WORD*)s, n, 0, nullptr, own.data(), &size);
+        else GetTextExtentExPointW(d, s, n, 0, nullptr, own.data(), &size);
+        SelectObject(d, old);
+        for (int i = n - 1; i > 0; i--) own[i] -= own[i - 1];
+        for (int& w : own) w += extra;
+        dx = own.data();
+    }
+    for (int i = 0; i < n; i++) all += dx[i];
+    if ((align & TA_CENTER) == TA_CENTER) x -= all / 2;
+    else if (align & TA_RIGHT) x -= all;
+    if ((align & TA_BASELINE) == TA_BASELINE) y -= f->base;
+    else if (align & TA_BOTTOM) y -= f->height;
+    start = {x, y};
+    LPtoDP(dc, &start, 1);
+    x = start.x + at.x, y = start.y + at.y;
+    COLORREF c = GetTextColor(dc);
+    Pixel color = GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c);
+    Letters& letters = LettersOf(page);
+    auto glyph = [&](int i) { return GlyphFor(f, s[i] | (options & ETO_GLYPH_INDEX ? 1 << 16 : 0)); };
+    for (int i = 0; i < n;) {                          // word by word: the larger letters share the room of the small ones
+        int end = i, room = 0, width = 0, after = 0, word = x;
+        while (end < n && !glyph(end)->low.dots.empty() && dx[end] <= 3 * f->height) room += dx[end], width += glyph(end)->width, end++;
+        room = MulDiv(room, g_percent, 100);
+        for (; i < end; i++) {
+            const Glyph* g = glyph(i);
+            Letter l = {x, y, word, width ? MulDiv(after, room, width) : 0, f, g, visible, color};
+            RECT r = {x + g->low.x, y + g->low.y, x + g->low.x + g->low.w, y + g->low.y + g->low.h}, seen;
+            if (IntersectRect(&seen, &r, &visible)) Remember(letters, l);
+            x += dx[i];
+            after += g->width;
+        }
+        if (i < n) x += dx[i++];
+    }
+}
+
+// Something was copied from one picture to another, or inside of one.
+static void Copied(HDC to, int x, int y, int w, int h, HDC from, int fx, int fy) {
+    if (w <= 0 || h <= 0 || GetMapMode(to) != MM_TEXT || GetMapMode(from) != MM_TEXT) return;
+    Lock lock;
+    void *a, *b;
+    POINT atA, atB, p = {fx, fy}, q = {x, y};
+    bool plain;
+    if (!PageOf(from, &a, &atA, &plain) || !PageOf(to, &b, &atB, &plain)) return;
+    LPtoDP(from, &p, 1);
+    LPtoDP(to, &q, 1);
+    p.x += atA.x, p.y += atA.y, q.x += atB.x, q.y += atB.y;
+    RECT clip, area = {q.x, q.y, q.x + w, q.y + h}, source = {p.x, p.y, p.x + w, p.y + h}, both;
+    if (GetClipBox(to, &clip) == NULLREGION) return;
+    LPtoDP(to, (POINT*)&clip, 2);
+    OffsetRect(&clip, atB.x, atB.y);
+    if (!IntersectRect(&area, &area, &clip)) return;
+    std::vector<Letter> moved;
+    auto it = g_pages.find(a);
+    if (it != g_pages.end()) {
+        for (auto i = From(it->second.letters, source.top), end = To(it->second.letters, source.bottom); i != end; ++i) {
+            Letter l = i->second;
+            RECT r = {l.x + l.glyph->low.x, l.y + l.glyph->low.y, l.x + l.glyph->low.x + l.glyph->low.w, l.y + l.glyph->low.y + l.glyph->low.h};
+            if (!IntersectRect(&both, &r, &l.clip) || !IntersectRect(&both, &both, &source)) continue;
+            int dx = q.x - p.x, dy = q.y - p.y;
+            l.x += dx, l.y += dy, l.word += dx;
+            OffsetRect(&l.clip, dx, dy);
+            OffsetRect(&both, dx, dy);
+            if (IntersectRect(&l.clip, &l.clip, &area) && IntersectRect(&both, &both, &area)) moved.push_back(l);
+        }
+    }
+    if (moved.empty() && !g_pages.count(b)) return;
+    Letters& letters = LettersOf(b);
+    for (auto i = From(letters, area.top), end = To(letters, area.bottom); i != end;) {
+        const Letter& l = i->second;
+        const Shape& s = l.glyph->low;
+        bool gone = l.x + s.x >= area.left && l.y + s.y >= area.top && l.x + s.x + s.w <= area.right && l.y + s.y + s.h <= area.bottom;
+        i = gone ? letters.erase(i) : ++i;
+    }
+    for (auto& l : moved) Remember(letters, l);
+}
+
+// ------------------------------------------------------------------------- what is still there --
+static bool Near(Pixel a, Pixel b, int by) {
+    for (int s = 0; s < 24; s += 8) if (abs((int)(a >> s & 255) - (int)(b >> s & 255)) > by) return false;
+    return true;
+}
+static Pixel Cover(Pixel under, Pixel color, Pixel part) {
+    Pixel o = 0;
+    for (int s = 0; s < 24; s += 8) {
+        int u = under >> s & 255, c = color >> s & 255, p = part >> s & 255;
+        o |= (Pixel)(u + (c - u) * p / 255) << s;
+    }
+    return o;
+}
+static bool StillThere(const Picture& p, const Letter& l, Pixel* color) {
+    const Shape& s = l.glyph->low;
+    int seen = 0, right = 0, open = 0, most = 0;
+    Pixel ink = 0, inkPart = 0, back = 0;
+    bool haveBack = false;
+    auto each = [&](auto what) {
+        int x0 = max(0L, max(0L, l.clip.left) - l.x - s.x), x1 = min((LONG)s.w, min((LONG)p.w, l.clip.right) - l.x - s.x);
+        int y0 = max(0L, max(0L, l.clip.top) - l.y - s.y), y1 = min((LONG)s.h, min((LONG)p.h, l.clip.bottom) - l.y - s.y);
+        for (int y = y0; y < y1; y++) {
+            const Pixel *now = p.bits + (ptrdiff_t)(l.y + s.y + y) * p.w + l.x + s.x, *part = &s.dots[(size_t)y * s.w];
+            for (int x = x0; x < x1; x++) what(now[x] & 0xFFFFFF, part[x]);
+        }
+    };
+    each([&](Pixel now, Pixel part) {
+        int least = min(part & 255, min(part >> 8 & 255, part >> 16));
+        if (least > most) most = least, ink = now, inkPart = part;
+        if (!part && !haveBack) back = now, haveBack = true;
+    });
+    if (most < 80) return false;
+    if (!haveBack) {                                   // like "l" or "-": what is beside it
+        int px = l.x + s.x - 1, py = l.y + s.y;
+        if (px < 0 || py < 0 || px >= p.w || py >= p.h) return false;
+        back = p.bits[(size_t)py * p.w + px] & 0xFFFFFF;
+    }
+    if (most < 255) {                                  // smooth letters often have no dot in the full colour
+        Pixel full = 0;
+        for (int i = 0; i < 24; i += 8) {
+            int u = back >> i & 255, c = ink >> i & 255, part = inkPart >> i & 255;
+            full |= (Pixel)min(255, max(0, u + (c - u) * 255 / part)) << i;
+        }
+        ink = Near(full, l.color, 70) ? l.color : full;
+    }
+    each([&](Pixel now, Pixel part) {
+        if (part == 0xFFFFFF) seen++, right += Near(now, ink, most < 255 ? 60 : 8);
+        else if (part) seen++, right += Near(now, Cover(back, ink, part), 70);
+        else open += now == ink;
+    });
+    *color = ink;
+    return !Near(ink, back, 12) && (most == 255 ? right == seen : right * 20 >= seen * 19) && open * 4 <= seen + 4;
+}
+
+struct Found { const Letter* l; Pixel color; };
+static thread_local std::vector<Found> t_found;
+
+// The letters in an area of a picture. The ones that are gone are forgotten.
+static void FindLetters(const Picture& p, const RECT& area) {
+    t_found.clear();
+    auto it = g_pages.find(p.memory);
+    if (it == g_pages.end()) return;
+    Letters& all = it->second.letters;
+    for (auto i = From(all, area.top), end = To(all, area.bottom); i != end;) {
+        const Letter& l = i->second;
+        int side = l.font->height / 2;                 // the larger one can be a little wider
+        RECT r = {l.x + l.glyph->low.x - side, l.y + l.glyph->low.y - 2, l.x + l.glyph->low.x + l.glyph->low.w + side, l.y + l.glyph->low.y + l.glyph->low.h + 2}, both;
+        Pixel color;
+        if (!IntersectRect(&both, &r, &area)) { ++i; continue; }
+        if (!StillThere(p, l, &color)) { i = all.erase(i); continue; }
+        t_found.push_back({&l, color});
+        ++i;
+    }
+}
+
+// Takes them out of a copy of the picture: each dot gets the colour beside the letter.
+static void TakeOut(Pixel* bits, int w, int h, int left, int top) {   // left, top: of the copy in the picture
+    static thread_local std::vector<char> ink;
+    if (t_found.empty()) return;
+    ink.assign((size_t)w * h, 0);
+    auto each = [&](const Letter& l, auto what) {
+        const Shape& s = l.glyph->low;
+        for (int y = 0; y < s.h; y++) {
+            int py = l.y + s.y + y;
+            if (py < l.clip.top || py >= l.clip.bottom || py < top || py >= top + h) continue;
+            for (int x = 0; x < s.w; x++) {
+                int px = l.x + s.x + x;
+                if (s.dots[(size_t)y * s.w + x] && px >= l.clip.left && px < l.clip.right && px >= left && px < left + w) what((size_t)(py - top) * w + px - left, px - left);
+            }
+        }
+    };
+    for (auto& f : t_found) each(*f.l, [&](size_t i, int) { ink[i] = 1; });
+    for (auto& f : t_found)
+        each(*f.l, [&](size_t i, int x) {
+            if (ink[i] != 1) return;
+            int a = 1, b = 1;
+            while (x - a >= 0 && ink[i - a]) a++;
+            while (x + b < w && ink[i + b]) b++;
+            bool okA = x - a >= 0, okB = x + b < w;
+            if (okA || okB) bits[i] = okA && (a <= b || !okB) ? bits[i - a] : bits[i + b];
+        });
+}
+
+// Draws them into the enlarged area. ox, oy: the window in the picture. x0, y0: the area on the screen, in the window.
+static void PutIn(Pixel* out, int n, int m, int x0, int y0, int ox, int oy) {
+    auto round = [](int v) { return DivDown((long long)v * g_percent + 50, 100); };
+    for (auto& f : t_found) {
+        const Letter& l = *f.l;
+        const Shape& s = l.glyph->high;
+        int x = round(l.word - ox) + l.after + s.x - x0, y = round(l.y + l.font->base - oy) - l.font->highBase + s.y - y0;
+        RECT c = {l.clip.left - ox, l.clip.top - oy, l.clip.right - ox, l.clip.bottom - oy};
+        c = RealArea(c);
+        int left = max(0L, c.left - x0), top = max(0L, c.top - y0), right = min((LONG)n, c.right - x0), bottom = min((LONG)m, c.bottom - y0);
+        for (int j = max(0, top - y); j < s.h && y + j < bottom; j++)
+            for (int i = max(0, left - x); i < s.w && x + i < right; i++)
+                if (Pixel part = s.dots[(size_t)j * s.w + i]) {
+                    Pixel& o = out[(size_t)(y + j) * n + x + i];
+                    o = Cover(o & 0xFFFFFF, f.color, part);
+                }
+    }
+}

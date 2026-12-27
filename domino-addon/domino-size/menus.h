@@ -3,13 +3,6 @@
 #pragma once
 #include <string>
 
-struct MenuColors { COLORREF back, text, lit, grey, line, bar; };   // of "Domino Themes.dll"
-static bool ThemeColors(MenuColors* c) {
-    static HMODULE m = GetModuleHandleA("Domino Themes.dll");
-    static auto get = m ? (bool (*)(MenuColors*))GetProcAddress(m, "DominoThemesMenu") : nullptr;
-    return get && get(c);
-}
-
 static HFONT MenuFont() {
     static HFONT font = [] {
         NONCLIENTMETRICSW n = {sizeof n};

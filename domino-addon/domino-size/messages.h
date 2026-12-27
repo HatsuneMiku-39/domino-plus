@@ -53,6 +53,13 @@ static bool WindowsOwn(HWND w, WNDPROC proc) {
     return proc == (WNDPROC)GetClassLongPtrA(w, GCLP_WNDPROC) || proc == (WNDPROC)GetClassLongPtrW(w, GCLP_WNDPROC);
 }
 
+struct MenuColors { COLORREF back, text, lit, grey, line, bar; };   // of "Domino Themes.dll"
+static bool ThemeColors(MenuColors* c) {
+    static HMODULE m = GetModuleHandleA("Domino Themes.dll");
+    static auto get = m ? (bool (*)(MenuColors*))GetProcAddress(m, "DominoThemesMenu") : nullptr;
+    return get && get(c);
+}
+
 static void DrawBorder(HWND w) {                       // Windows drew it one dot wide
     LONG_PTR ex = GetWindowLongPtrA(w, GWL_EXSTYLE), style = GetWindowLongPtrA(w, GWL_STYLE);
     if (!(ex & (WS_EX_CLIENTEDGE | WS_EX_STATICEDGE)) && !(style & WS_BORDER)) return;
@@ -60,7 +67,10 @@ static void DrawBorder(HWND w) {                       // Windows drew it one do
     if (!dc) return;
     RECT n = NormalWindow(w), in = Inside(w), r = {0, 0, n.right - n.left, n.bottom - n.top};
     ExcludeClipRect(dc, in.left - n.left, in.top - n.top, in.right - n.left, in.bottom - n.top);
-    FillRect(dc, &r, GetSysColorBrush(ex & WS_EX_CLIENTEDGE ? COLOR_WINDOW : COLOR_BTNFACE));
+    MenuColors c;                                      // at sizes in between, a line of dots next to the border can be left over
+    HBRUSH theme = ThemeColors(&c) ? CreateSolidBrush(c.bar) : nullptr;
+    FillRect(dc, &r, theme ? theme : GetSysColorBrush(ex & WS_EX_CLIENTEDGE ? COLOR_WINDOW : COLOR_BTNFACE));
+    if (theme) DeleteObject(theme);
     if (ex & WS_EX_CLIENTEDGE) DrawEdge(dc, &r, EDGE_SUNKEN, BF_RECT);
     else if (ex & WS_EX_STATICEDGE) DrawEdge(dc, &r, BDR_SUNKENOUTER, BF_RECT);
     else FrameRect(dc, &r, GetSysColorBrush(COLOR_WINDOWFRAME));

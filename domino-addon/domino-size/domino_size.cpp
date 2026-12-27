@@ -2,18 +2,22 @@
 //
 // Makes all of Domino larger, for example 150 %. Windows can only do that for the whole screen.
 // Domino and its controls keep working in their normal size:
-//   * They draw into a picture, which the window shows larger (picture.h).
+//   * They draw into a picture, which the window shows larger (picture.h), with letters in a larger font (letters.h, texts.h).
 //   * Positions and sizes are converted where Domino talks to Windows (places.h, messages.h, hooks.h).
 // Windows' own windows, such as "Open", stay as they are. At 100 % this add-on does nothing.
 #include "../common/domino.h"
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <shlwapi.h>
 #include <algorithm>
 #pragma comment(lib, "uxtheme.lib")
+#pragma comment(lib, "shlwapi.lib")
 #include "picture.h"
 #include "places.h"
 #include "lending.h"
+#include "letters.h"
+#include "texts.h"
 #include "bars.h"
 #include "messages.h"
 #include "hooks.h"

@@ -161,6 +161,7 @@ static HDC Lend(HWND w, What what, DWORD flags = 0) {
 // window around it. It is that window's, so it has to be shown there too.
 static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& picture) {   // changed: inside of w
     if (g_percent % 100 == 0 || (changed.left > 0 && changed.top > 0)) return;
+    if (Window* win = Find(root); !win || win->box) return;   // Windows draws around the parts of a message box
     POINT o = Origin(root);
     auto strips = [&](HDC dc, const RECT& n, const RECT& r, int realW, int realH) {
         int x = n.left - o.x, y = n.top - o.y, width = max(1L, n.right - n.left), height = max(1L, n.bottom - n.top);

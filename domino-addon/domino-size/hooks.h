@@ -35,6 +35,7 @@ static HDC WINAPI MyBeginPaint(HWND w, PAINTSTRUCT* ps) {
     IntersectRect(&loan->area, &area, &all);
     HRGN here = Convert(part, NormalArea);
     if (GetRgnBox(here, &area) != NULLREGION) CombineRgn(loan->visible, loan->visible, here, RGN_AND);
+    if (IsRectEmpty(&loan->area)) SetRectRgn(loan->visible, 0, 0, 0, 0);   // nothing to draw: it wouldn't be shown either
     SelectClipRgn(dc, loan->visible);
     SaveDC(dc);
     DeleteObject(here);
@@ -79,7 +80,7 @@ static BOOL WINAPI MyScrollDC(HDC dc, int dx, int dy, const RECT* scroll, const 
     to = from;
     OffsetRect(&to, dx, dy);
     IntersectRect(&to, &to, &all);
-    BitBlt(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, dc, to.left - dx, to.top - dy, SRCCOPY);
+    MyBitBlt(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, dc, to.left - dx, to.top - dy, SRCCOPY);
     HRGN open = CreateRectRgnIndirect(&from), done = CreateRectRgnIndirect(&to);
     CombineRgn(open, open, done, RGN_DIFF);
     if (rgn) CombineRgn(rgn, open, nullptr, RGN_COPY);
@@ -244,9 +245,23 @@ static int WINAPI MyMapWindowPoints(HWND from, HWND to, POINT* p, UINT n) {
     for (UINT i = 0; i < n; i++) p[i].x += a.x - b.x, p[i].y += a.y - b.y;
     return MAKELONG(a.x - b.x, a.y - b.y);
 }
+// The open list of a field has to touch it exactly, also at sizes in between.
+static Place AtField(HWND list, const Place& n, Place p) {
+    char cls[32] = "";
+    HWND field = t_window;
+    if (IsPart(list) || !Larger(field) || !GetClassNameA(list, cls, sizeof cls) || _stricmp(cls, "ComboLBox")) return p;
+    if (!GetClassNameA(field, cls, sizeof cls) || !StrStrIA(cls, "ComboBox")) return p;
+    RECT f = NormalWindow(field), r;
+    GetWindowRect(field, &r);
+    p.x = r.left + Real(n.x - f.left);
+    if (n.y >= f.bottom - 1) p.y = r.bottom + Real(n.y - f.bottom);
+    else if (n.y + n.h <= f.top + 1) p.y = r.top - p.h;
+    return p;
+}
 static BOOL WINAPI MySetWindowPos(HWND w, HWND after, int x, int y, int cx, int cy, UINT flags) {
     if (!Larger(w)) return SetWindowPos(w, after, x, y, cx, cy, flags);
     Place p = ToReal(w, {x, y, cx, cy});
+    if (!(flags & (SWP_NOMOVE | SWP_NOSIZE))) p = AtField(w, {x, y, cx, cy}, p);
     return SetWindowPos(w, after, p.x, p.y, p.w, p.h, flags);
 }
 static BOOL WINAPI MyMoveWindow(HWND w, int x, int y, int cx, int cy, BOOL draw) {
@@ -532,6 +547,8 @@ static const struct { const char* name; void* ours; } kHooks[] = {
     MINE(DispatchMessageA), MINE(DispatchMessageW), MINE(IsDialogMessageA), MINE(IsDialogMessageW), MINE(SendMessageA), MINE(SendMessageW), MINE(PostMessageA), MINE(PostMessageW),
     MINE(DefWindowProcA), MINE(DefWindowProcW), MINE(CallWindowProcA), MINE(CallWindowProcW), MINE(SetWindowLongPtrA), MINE(SetWindowLongPtrW),
     MINE(GetWindowLongPtrA), MINE(GetWindowLongPtrW), MINE(CreateDialogIndirectParamA), MINE(CreateDialogIndirectParamW), MINE(CreateWindowExA),
+    MINE(ExtTextOutA), MINE(ExtTextOutW), MINE(TextOutA), MINE(TextOutW), MINE(DrawTextA), MINE(DrawTextW), MINE(DrawTextExA), MINE(DrawTextExW), MINE(TabbedTextOutA),
+    MINE(TabbedTextOutW), MINE(DrawThemeText), MINE(DrawThemeTextEx), MINE(BitBlt), MINE(EndBufferedPaint),
     MINE(CreateWindowExW), MINE(BeginBufferedAnimation), MINE(GetProcAddress)};
 
 static FARPROC WINAPI MyGetProcAddress(HMODULE m, LPCSTR name) {
