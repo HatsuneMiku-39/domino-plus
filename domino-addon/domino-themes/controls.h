@@ -308,8 +308,8 @@ static void Dress(Themed& t, HWND w) {
     TitleBar(w);
     if (!IsWindowVisible(w)) return;
     bool active = GetActiveWindow() == w;              // Windows only draws the title again when this changes
-    SendMessageA(w, WM_NCACTIVATE, !active, 0);
-    SendMessageA(w, WM_NCACTIVATE, active, 0);
+    DefWindowProcA(w, WM_NCACTIVATE, !active, 0);      // Domino itself would stop it while a dialog is open
+    DefWindowProcA(w, WM_NCACTIVATE, active, 0);
 }
 
 static void AddTheme(HWND w) {
