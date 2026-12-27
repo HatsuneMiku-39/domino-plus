@@ -64,12 +64,12 @@ static void GreyOut(HBITMAP picture) {
 }
 
 // Domino's icons were drawn for a light window: the edges of these (their numbers in System\Icon.png) are mixed with
-// white. In our copy they are mixed with the theme's colour. Not in the list: icons that are meant to be white at the
-// edge, such as pages, letters and numbers with a light outline (28, 29, 76, 77), and the green arrows (63, 65-67).
-static const short kSoftEdges[] = {2, 5, 7, 9, 10, 11, 14, 15, 16, 17, 25, 26, 31, 32, 34, 35, 44, 49, 64, 68, 69,
-    75, 78, 81, 82, 83, 84, 91, 99, 115, 117, 118, 119, 121, 122, 124, 127, 142, 143, 147, 148, 149, 151, 152, 154, 184, 188, 193,
-    195, 196, 197, 198, 200, 201, 202};
+// white. In our copy they are mixed with the theme's colour. Not in the list: icons that look good
+// with their light edge, such as pages, folders, arrows, letters and numbers.
+static const short kSoftEdges[] = {7, 9, 10, 11, 14, 15, 16, 17, 32, 34, 35, 64, 75, 78, 91, 117, 118, 119, 121, 122, 142,
+    143, 151, 152, 154, 184, 193, 195, 197, 198, 200, 201, 202};
 static const short kWideEdges[] = {154, 201, 202};     // two pixels wide
+static const struct { short icon, x, y; } kStray[] = {{11, 8, 1}, {11, 9, 6}, {11, 7, 11}, {11, 7, 12}};   // light spots in the scissors
 
 static void MixEdge(HBITMAP picture, int icon) {
     DIBSECTION d;
@@ -97,6 +97,8 @@ static void MixEdge(HBITMAP picture, int icon) {
             }
         for (int n : done) left[n] = 0;
     }
+    for (auto& s : kStray)
+        if (s.icon == icon) p[s.y * w + s.x] = 0;
 }
 
 struct Copy { HIMAGELIST list, greyed; int count; HBITMAP picture; int theme; };   // greyed: for buttons that are off
