@@ -49,18 +49,23 @@ static void MenuBarLine(HWND w) {                      // Windows draws a bright
     ReleaseDC(w, dc);
 }
 
-static void HookWindows() {
-    HMODULE ux = LoadLibraryA("uxtheme.dll");
+static void MenuMode() {                               // Windows' own menus: dark, or as always
+    static bool isDark = false;
+    bool dark = !g_normal && g_theme.dark;
     typedef int(WINAPI* AppModeFn)(int);
     typedef LONG(WINAPI* VersionFn)(OSVERSIONINFOW*);
+    static HMODULE ux = LoadLibraryA("uxtheme.dll");
     auto version = (VersionFn)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
     OSVERSIONINFOW os = {sizeof os};
-    if (g_theme.dark && ux && version && !version(&os) && os.dwBuildNumber >= 18362) {   // Windows 10 1903
-        auto appMode = (AppModeFn)GetProcAddress(ux, MAKEINTRESOURCEA(135));             // SetPreferredAppMode
-        auto flush = (void(WINAPI*)())GetProcAddress(ux, MAKEINTRESOURCEA(136));          // FlushMenuThemes
-        if (appMode) appMode(2);                                                          // always dark
-        if (flush) flush();
-    }
+    if (dark == isDark || !ux || !version || version(&os) || os.dwBuildNumber < 18362) return;   // Windows 10 1903
+    auto appMode = (AppModeFn)GetProcAddress(ux, MAKEINTRESOURCEA(135));             // SetPreferredAppMode
+    auto flush = (void(WINAPI*)())GetProcAddress(ux, MAKEINTRESOURCEA(136));          // FlushMenuThemes
+    if (appMode) appMode(dark ? 2 : 0);                                              // always dark, or the normal look
+    if (flush) flush();
+    isDark = dark;
+}
+
+static void HookWindows() {
     g_hook = SetWindowsHookExA(WH_CALLWNDPROCRET, WindowMade, nullptr, GetCurrentThreadId());
     if (!g_hook) Log("themes: Domino's windows can't be reached (error %lu)", GetLastError());
 }

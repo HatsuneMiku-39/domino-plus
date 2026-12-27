@@ -16,15 +16,15 @@ static bool ThemeFile(const char* name, char (&file)[MAX_PATH]) {
 }
 
 namespace themewindow {
-static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // Dark stays as it is: changes go to a new theme
-enum { ID_THEME = 100, ID_NOTE, ID_SAVE_AS, ID_NAME, ID_COLOR = 200 };
+static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // the first two stay as they are: changes go to a new theme
+enum { ID_THEME = 100, ID_SAVE_AS = 102, ID_NAME, ID_COLOR = 200 };
 static const int kLongestName = 40;
 
 struct State {
     const char* ini;                                   // Domino Link's settings
     std::string name, nameBefore;                      // "": Normal
     Theme theme, before;
-    bool changed;
+    bool changed, normalBefore;
 };
 static State g;
 static HFONT g_font;
@@ -39,14 +39,8 @@ static HWND Add(HWND to, const char* cls, const char* text, DWORD style, int x, 
 }
 
 static void ShowChoice(HWND w) {                       // the chosen theme, in the window and in Domino
-    bool restart = g.name.empty() ? g_on : !g_on;
-    EnableWindow(GetDlgItem(w, ID_SAVE_AS), !g.name.empty());
-    SetDlgItemTextA(w, ID_NOTE, restart ? "Restart Domino to see it." : "");
-    for (int i = 0; i < _countof(kParts); i++) {
-        EnableWindow(GetDlgItem(w, ID_COLOR + i), !g.name.empty());
-        InvalidateRect(GetDlgItem(w, ID_COLOR + i), nullptr, FALSE);
-    }
-    if (g_on && !g.name.empty()) UseTheme(g.theme);
+    for (int i = 0; i < _countof(kParts); i++) InvalidateRect(GetDlgItem(w, ID_COLOR + i), nullptr, FALSE);
+    UseTheme(g.theme, g.name.empty());
 }
 
 static void FillThemes(HWND w) {
@@ -94,7 +88,7 @@ static void PickColor(HWND w, int part) {
     g.theme.dark = Brightness(g.theme.background) < Brightness(g.theme.text);
     Greys(g.theme, g.theme.background);
     g.changed = true;
-    if (g.name == kDark) {
+    if (g.name.empty() || g.name == kDark) {
         g.name = FreeName();
         FillThemes(w);
     }
@@ -203,7 +197,6 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         g_font = (HFONT)SendMessageA(GetWindow(w, GW_OWNER), WM_GETFONT, 0, 0);   // Domino's
         Add(w, "STATIC", "&Theme:", SS_CENTERIMAGE, 8, 8, 30, 12, -1);
         Add(w, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 40, 8, 90, 120, ID_THEME);
-        Add(w, "STATIC", "", SS_CENTERIMAGE, 138, 8, 104, 12, ID_NOTE);
         const int rows = (_countof(kParts) + 1) / 2;
         for (int i = 0; i < _countof(kParts); i++) {
             int x = 8 + 122 * (i / rows), y = 30 + 15 * (i % rows);
@@ -228,7 +221,7 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         LRESULT i = SendMessageA((HWND)lp, CB_GETCURSEL, 0, 0);
         if (SendMessageA((HWND)lp, CB_GETLBTEXTLEN, i, 0) < MAX_PATH) SendMessageA((HWND)lp, CB_GETLBTEXT, i, (LPARAM)name);
         Theme t;
-        if (!strcmp(name, kNormal)) g.name.clear();
+        if (!strcmp(name, kNormal)) g.name.clear(), g.theme = NormalTheme();
         else if (ThemeFile(name, file) && ReadTheme(file, &t)) g.name = name, g.theme = t;
         else if (g.name != name) MessageBoxA(w, "This theme can't be read.", "Domino+", MB_ICONWARNING), FillThemes(w);
         g.changed = false;
@@ -240,7 +233,7 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (id == IDOK) {
         if (Save(w)) EndDialog(w, IDOK);
     } else if (id == IDCANCEL) {
-        if (g_on) UseTheme(g.before);
+        UseTheme(g.before, g.normalBefore);
         EndDialog(w, IDCANCEL);
     }
     return TRUE;
@@ -254,6 +247,8 @@ extern "C" __declspec(dllexport) void DominoThemesWindow(HWND owner, const char*
     g = {};
     g.ini = ini;
     g.before = g_theme;
+    g.normalBefore = g_normal;
+    g.theme = NormalTheme();
     if (name[0] && ThemeFile(name, file) && ReadTheme(file, &g.theme)) g.name = name;
     Open(owner, L"Theme", 250, 194, Proc, 0);
 }

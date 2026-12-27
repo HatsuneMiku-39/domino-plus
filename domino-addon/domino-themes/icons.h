@@ -141,14 +141,21 @@ static HIMAGELIST GreyedList(HIMAGELIST from) {        // after MarkedList
     return it == g_lists.end() ? nullptr : it->second.greyed;
 }
 
+static bool IsGreyedList(HIMAGELIST list) {
+    for (auto& c : g_lists)
+        if (c.second.greyed == list) return true;
+    return false;
+}
+
 static HIMAGELIST OriginalList(HIMAGELIST copy) {
     for (auto& c : g_lists)
         if (c.second.list == copy) return c.first;
     return copy;
 }
 
+static std::map<HICON, HICON> g_icons;                 // Domino's, our copy
+
 static HICON MarkedIcon(HICON from) {
-    static std::map<HICON, HICON> icons;
     ICONINFO info;
     BITMAP m;
     if (!from || !GetIconInfo(from, &info)) return from;
@@ -156,7 +163,7 @@ static HICON MarkedIcon(HICON from) {
     int w = m.bmWidth, h = info.hbmColor ? m.bmHeight : m.bmHeight / 2;
     if (info.hbmColor) DeleteObject(info.hbmColor);
     info.hbmColor = Marked(w, h, [&](HDC dc) { DrawIconEx(dc, 0, 0, from, w, h, 0, nullptr, DI_NORMAL); });
-    HICON& icon = icons[from];
+    HICON& icon = g_icons[from];
     if (icon) DestroyIcon(icon);
     icon = CreateIconIndirect(&info);
     DeleteObject(info.hbmColor);

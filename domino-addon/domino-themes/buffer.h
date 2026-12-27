@@ -5,6 +5,7 @@
 
 static int g_themeNumber = 0;                          // +1 for every change of these:
 static Theme g_theme;                                  // Domino's own views
+static bool g_normal = true;                           // no theme chosen: Domino draws as always
 static Theme g_controls;                               // the same for controls: white is Field
 static Theme g_titles;                                 // and for titles: white letters on grey
 static Theme g_tabs;                                   // and for tabs, where Domino mixes white and grey dots
@@ -54,6 +55,7 @@ static std::vector<char> Filled(const Pixel* p, int stride, int w, int h, bool (
 static bool Highlight(Pixel p) { return (p & 0xFFFFFF) == ToColor(GetSysColor(COLOR_HIGHLIGHT)); }
 
 static bool OnScreen(HDC dc) { return GetObjectType(dc) == OBJ_DC; }   // not a picture in memory
+static bool Recolored(HDC dc) { return !g_normal && OnScreen(dc); }
 
 class Buffer {
 public:

@@ -25,7 +25,7 @@ static thread_local Painting* t_painting = nullptr;
 
 static HDC WINAPI OurBeginPaint(HWND w, LPPAINTSTRUCT ps) {
     HDC dc = g_beginPaint(w, ps);
-    if (!dc || !OnScreen(dc)) return dc;
+    if (!dc || !Recolored(dc)) return dc;
     auto p = new Painting{ps, {}, t_painting};
     if (!p->buffer.Begin(dc, ps->rcPaint)) {
         delete p;
@@ -101,17 +101,17 @@ static void Special(Buffer& b, HDC from, RECT r) {
 
 static BOOL WINAPI OurImageListDraw(HIMAGELIST list, int i, HDC dc, int x, int y, UINT style) {
     BITMAP m = {};
-    bool marks = !OnScreen(dc) && GetObjectA(GetCurrentObject(dc, OBJ_BITMAP), sizeof m, &m) && m.bmBitsPixel == 32;
+    bool marks = !g_normal && !OnScreen(dc) && GetObjectA(GetCurrentObject(dc, OBJ_BITMAP), sizeof m, &m) && m.bmBitsPixel == 32;
     return g_imageListDraw(marks ? MarkedList(list) : list, i, dc, x, y, style);
 }
 
 static BOOL WINAPI OurDrawIconEx(HDC dc, int x, int y, HICON icon, int w, int h, UINT step, HBRUSH brush, UINT flags) {
-    return g_drawIconEx(dc, x, y, OnScreen(dc) ? icon : MarkedIcon(icon), w, h, step, brush, flags);
+    return g_drawIconEx(dc, x, y, g_normal || OnScreen(dc) ? icon : MarkedIcon(icon), w, h, step, brush, flags);
 }
 
 // Drawn outside of WM_PAINT, straight to the window.
 static BOOL WINAPI OurBitBlt(HDC to, int x, int y, int w, int h, HDC from, int fx, int fy, DWORD rop) {
-    if (rop == SRCCOPY && OnScreen(to) && from && !OnScreen(from)) {
+    if (rop == SRCCOPY && Recolored(to) && from && !OnScreen(from)) {
         RECT r = {x, y, x + w, y + h}, clip;
         if (GetClipBox(to, &clip) == NULLREGION || !IntersectRect(&r, &r, &clip)) return TRUE;
         Buffer b;
@@ -133,7 +133,7 @@ static BOOL WINAPI OurBitBlt(HDC to, int x, int y, int w, int h, HDC from, int f
 }
 
 static BOOL WINAPI OurStretchBlt(HDC to, int x, int y, int w, int h, HDC from, int fx, int fy, int fw, int fh, DWORD rop) {
-    if (rop == SRCCOPY && w > 0 && h > 0 && OnScreen(to) && from && !OnScreen(from)) {
+    if (rop == SRCCOPY && w > 0 && h > 0 && Recolored(to) && from && !OnScreen(from)) {
         Buffer b;
         if (b.Begin(to, {x, y, x + w, y + h})) {
             SetStretchBltMode(b.dc, GetStretchBltMode(to));
@@ -146,7 +146,7 @@ static BOOL WINAPI OurStretchBlt(HDC to, int x, int y, int w, int h, HDC from, i
 }
 
 static BOOL WINAPI OurPatBlt(HDC dc, int x, int y, int w, int h, DWORD rop) {
-    if (rop == PATCOPY && w > 0 && h > 0 && OnScreen(dc)) {
+    if (rop == PATCOPY && w > 0 && h > 0 && Recolored(dc)) {
         Buffer b;
         if (b.Begin(dc, {x, y, x + w, y + h})) {
             HGDIOBJ old = SelectObject(b.dc, GetCurrentObject(dc, OBJ_BRUSH));
@@ -160,7 +160,7 @@ static BOOL WINAPI OurPatBlt(HDC dc, int x, int y, int w, int h, DWORD rop) {
 }
 
 static int WINAPI OurFillRect(HDC dc, const RECT* r, HBRUSH brush) {
-    if (r && OnScreen(dc)) {
+    if (r && Recolored(dc)) {
         Buffer b;
         if (b.Begin(dc, *r)) {
             int ok = g_fillRect(b.dc, r, brush);
@@ -172,14 +172,14 @@ static int WINAPI OurFillRect(HDC dc, const RECT* r, HBRUSH brush) {
 }
 
 static COLORREF WINAPI OurSetBkColor(HDC dc, COLORREF c) {
-    return g_setBkColor(dc, c != CLR_INVALID && !(c >> 24) && OnScreen(dc) ? MapColor(g_theme, c) : c);
+    return g_setBkColor(dc, c != CLR_INVALID && !(c >> 24) && Recolored(dc) ? MapColor(g_theme, c) : c);
 }
 static COLORREF WINAPI OurSetTextColor(HDC dc, COLORREF c) {
-    return g_setTextColor(dc, c != CLR_INVALID && !(c >> 24) && OnScreen(dc) ? MapColor(g_theme, c) : c);
+    return g_setTextColor(dc, c != CLR_INVALID && !(c >> 24) && Recolored(dc) ? MapColor(g_theme, c) : c);
 }
 
 static HRESULT WINAPI OurDrawThemeBackground(HTHEME t, HDC dc, int part, int state, const RECT* r, const RECT* clip) {
-    if (r && OnScreen(dc)) {
+    if (r && Recolored(dc)) {
         Buffer b;
         if (b.Begin(dc, *r)) {
             HRESULT ok = g_drawThemeBackground(t, b.dc, part, state, r, clip);
@@ -191,7 +191,7 @@ static HRESULT WINAPI OurDrawThemeBackground(HTHEME t, HDC dc, int part, int sta
 }
 
 static BOOL WINAPI OurDrawEdge(HDC dc, RECT* r, UINT edge, UINT flags) {
-    if (r && OnScreen(dc)) {
+    if (r && Recolored(dc)) {
         Buffer b;
         if (b.Begin(dc, *r)) {
             BOOL ok = g_drawEdge(b.dc, r, edge, flags);
