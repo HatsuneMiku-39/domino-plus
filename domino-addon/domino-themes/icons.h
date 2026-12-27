@@ -63,7 +63,43 @@ static void GreyOut(HBITMAP picture) {
         if (p[i]) p[i] = Brightness(p[i] & 0xFFFFFF) >= 200 ? 0 : Mix(g_theme.panel, g_theme.text, 2, 5) | kDone;
 }
 
-struct Copy { HIMAGELIST list, greyed; int count; HBITMAP picture; };   // greyed: for buttons that are off
+// Domino's icons were drawn for a light window: the edges of these (their numbers in System\Icon.png) are mixed with
+// white. In our copy they are mixed with the theme's colour. Not in the list: icons that are meant to be white at the
+// edge, such as pages, letters and numbers with a light outline (28, 29, 76, 77), and the green arrows (63, 65-67).
+static const short kSoftEdges[] = {2, 5, 7, 9, 10, 11, 14, 15, 16, 17, 25, 26, 31, 32, 34, 35, 44, 49, 64, 68, 69,
+    75, 78, 81, 82, 83, 84, 91, 99, 115, 117, 118, 119, 121, 122, 124, 127, 142, 143, 147, 148, 149, 151, 152, 154, 184, 188, 193,
+    195, 196, 197, 198, 200, 201, 202};
+static const short kWideEdges[] = {154, 201, 202};     // two pixels wide
+
+static void MixEdge(HBITMAP picture, int icon) {
+    DIBSECTION d;
+    if (!std::binary_search(std::begin(kSoftEdges), std::end(kSoftEdges), (short)icon) || !GetObjectA(picture, sizeof d, &d)) return;
+    int w = d.dsBm.bmWidth, h = d.dsBm.bmHeight;
+    auto p = (Pixel*)d.dsBm.bmBits;
+    std::vector<Pixel> left(p, p + (size_t)w * h);     // without the edge that is done
+    auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= w || y >= h ? 0 : left[(size_t)y * w + x]; };
+    for (int i = std::binary_search(std::begin(kWideEdges), std::end(kWideEdges), (short)icon) ? 2 : 1; i > 0; i--) {
+        std::vector<int> done;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                Pixel c = at(x, y);
+                if (!c || (at(x - 1, y) && at(x + 1, y) && at(x, y - 1) && at(x, y + 1))) continue;
+                int light = Brightness(c & 0xFFFFFF), least = 256;
+                Pixel inner = 0;                       // the darkest one next to it: the icon's own colour
+                for (int n = 0; n < 9; n++) {
+                    Pixel o = n == 4 ? 0 : at(x + n % 3 - 1, y + n / 3 - 1);
+                    if (o && Brightness(o & 0xFFFFFF) < least) least = Brightness(o & 0xFFFFFF), inner = o & 0xFFFFFF;
+                }
+                if (least > 235 || light < 120 || light < least + 25) continue;
+                int part = (255 - light) * 255 / (255 - least);   // of the icon in this pixel; the rest is white
+                p[(size_t)y * w + x] = part > 30 ? Mix(g_theme.panel, inner, part, 255) | kDone : 0;
+                done.push_back(y * w + x);
+            }
+        for (int n : done) left[n] = 0;
+    }
+}
+
+struct Copy { HIMAGELIST list, greyed; int count; HBITMAP picture; int theme; };   // greyed: for buttons that are off
 static std::map<HIMAGELIST, Copy> g_lists;
 
 static HIMAGELIST MarkedList(HIMAGELIST from) {        // Domino may add icons to its list later: then call this again
@@ -79,18 +115,22 @@ static HIMAGELIST MarkedList(HIMAGELIST from) {        // Domino may add icons t
     if (!copy.list) copy.list = l->create(w, h, ILC_COLOR32, n, 1);
     if (!copy.greyed) copy.greyed = l->create(w, h, ILC_COLOR32, n, 1);
     if (!copy.list || !copy.greyed) return from;
-    if (copy.count == n && copy.picture == info.hbmImage) return copy.list;
+    if (copy.count == n && copy.picture == info.hbmImage && copy.theme == g_themeNumber) return copy.list;
     l->remove(copy.list, -1);
     l->remove(copy.greyed, -1);
     for (int i = 0; i < n; i++) {
-        HBITMAP b = Marked(w, h, [&](HDC dc) { l->draw(from, i, dc, 0, 0, 0, 0, CLR_NONE, CLR_NONE, ILD_TRANSPARENT); });
+        auto draw = [&](HDC dc) { l->draw(from, i, dc, 0, 0, 0, 0, CLR_NONE, CLR_NONE, ILD_TRANSPARENT); };
+        HBITMAP b = Marked(w, h, draw), off = Marked(w, h, draw);
+        if (n == 300 && w == 16) MixEdge(b, i);        // System\Icon.png
+        GreyOut(off);
         l->add(copy.list, b, nullptr);
-        GreyOut(b);
-        l->add(copy.greyed, b, nullptr);
+        l->add(copy.greyed, off, nullptr);
         DeleteObject(b);
+        DeleteObject(off);
     }
     copy.count = n;
     copy.picture = info.hbmImage;
+    copy.theme = g_themeNumber;
     return copy.list;
 }
 

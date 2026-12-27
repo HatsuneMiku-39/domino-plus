@@ -9,6 +9,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <commctrl.h>
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
