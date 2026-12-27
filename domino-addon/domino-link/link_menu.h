@@ -1,0 +1,81 @@
+// The settings in the "Domino+" menu. The add-on shows it in Domino's menu bar. While Domino is in a plugin
+// window, the plugin (fl-plugin, live-sync) shows it at the top instead, with its own commands added.
+//
+// The add-on notes the settings on Domino's main window, so the plugin can read them without waiting for Domino,
+// and takes changes from the plugin as a posted message.
+#pragma once
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+namespace linkmenu {
+static const wchar_t* const kProp = L"DominoLinkSettings";      // on Domino's window: the settings
+static const wchar_t* const kShownProp = L"DominoLinkMenuInPlugin";   // the plugin around it shows this menu
+static const wchar_t* const kMessage = L"DominoLinkSetSettings";      // to Domino's window, wParam: the new settings
+static const int kPreferences = 32793;             // Domino's own command
+enum { ID_FIRST = 0x7E80, ID_PREROLL = ID_FIRST, ID_OFFSET = 0x7EA0, ID_TEMPO = 0x7EB0, ID_VALUES, ID_THIS_DOMINO, ID_LAST = 0x7EBF };
+
+struct Values {
+    int amount, unit;      // pre-roll; unit 0 = 16th notes, 1 = beats
+    int offset;            // recording offset in ms
+    bool tempo, preroll;   // send the tempo; pre-roll works in this Domino
+};
+static const struct { int amount, unit; const wchar_t* text; } kPrerolls[] = {
+    {0, 1, L"Off"}, {1, 1, L"1 beat"}, {2, 1, L"2 beats"}, {4, 1, L"4 beats"}, {8, 1, L"8 beats"}};
+static const struct { int ms; const wchar_t* text; } kOffsets[] = {
+    {0, L"0 ms"}, {50, L"50 ms (FL 21)"}};
+
+inline UINT_PTR Pack(const Values& v) {
+    return 1u << 30 | v.amount | v.unit << 7 | (UINT)v.tempo << 8 | (UINT)v.preroll << 9 | v.offset << 10;
+}
+inline bool Unpack(UINT_PTR n, Values* v) {
+    *v = {(int)(n & 127), (int)(n >> 7 & 1), (int)(n >> 10 & 1023), (n >> 8 & 1) != 0, (n >> 9 & 1) != 0};
+    return (n >> 30 & 1) != 0;
+}
+
+inline void Append(HMENU m, const Values& v) {
+    wchar_t text[64];
+    HMENU pre = CreatePopupMenu(), off = CreatePopupMenu();
+    bool known = false;
+    for (int i = 0; i < _countof(kPrerolls); i++) {
+        bool on = v.amount == kPrerolls[i].amount && (!v.amount || v.unit == kPrerolls[i].unit);
+        AppendMenuW(pre, MF_STRING, ID_PREROLL + i, kPrerolls[i].text);
+        if (on) CheckMenuRadioItem(pre, i, i, i, MF_BYPOSITION);
+        known = known || on;
+    }
+    if (!known) {                                  // set in the Preferences
+        swprintf_s(text, v.unit ? L"%d beats" : L"%d 16th notes", v.amount);
+        AppendMenuW(pre, MF_STRING | MF_GRAYED | MF_CHECKED, 0, text);
+    }
+    AppendMenuW(pre, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(pre, MF_STRING, ID_VALUES, L"Other...");
+    known = false;
+    for (int i = 0; i < _countof(kOffsets); i++) {
+        AppendMenuW(off, MF_STRING, ID_OFFSET + i, kOffsets[i].text);
+        if (v.offset == kOffsets[i].ms) CheckMenuRadioItem(off, i, i, i, MF_BYPOSITION), known = true;
+    }
+    if (!known) {
+        swprintf_s(text, L"%d ms", v.offset);
+        AppendMenuW(off, MF_STRING | MF_GRAYED | MF_CHECKED, 0, text);
+    }
+    AppendMenuW(off, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(off, MF_STRING, ID_VALUES, L"Other...");
+    AppendMenuW(m, MF_POPUP | MF_STRING | (v.preroll ? 0 : MF_GRAYED), (UINT_PTR)pre, L"&Pre-roll");
+    AppendMenuW(m, MF_POPUP | MF_STRING, (UINT_PTR)off, L"Recording &offset");
+    AppendMenuW(m, MF_STRING | (v.tempo ? MF_CHECKED : 0), ID_TEMPO, L"Send &tempo to FL Studio");
+}
+
+inline bool Change(UINT id, Values* v) {           // true: the command changed a setting
+    if (id >= ID_PREROLL && id < ID_PREROLL + _countof(kPrerolls)) {
+        v->amount = kPrerolls[id - ID_PREROLL].amount;
+        if (v->amount) v->unit = kPrerolls[id - ID_PREROLL].unit;
+    } else if (id >= ID_OFFSET && id < ID_OFFSET + _countof(kOffsets)) {
+        v->offset = kOffsets[id - ID_OFFSET].ms;
+    } else if (id == ID_TEMPO) {
+        v->tempo = !v->tempo;
+    } else {
+        return false;
+    }
+    return true;
+}
+}  // namespace linkmenu

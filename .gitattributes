@@ -1,0 +1,4 @@
+*.cmd text eol=crlf
+SETUP.txt text eol=crlf
+domino/** -text
+setup/domino-settings/** -text
