@@ -1,4 +1,4 @@
-// A new size needs a new start of Domino. After OK in the Preferences the add-on offers it: Domino closes as always,
+// A new size, or themes on or off, needs a new start of Domino. After the Preferences the add-on offers it: Domino closes as always,
 // so it still asks to save the song, and starts again with the same one. Not inside of a plugin window, that one opens Domino.
 #pragma once
 #include <shlwapi.h>
@@ -55,9 +55,12 @@ static VOID CALLBACK AskTimer(HWND, UINT, UINT_PTR, DWORD) {
     if (g_prefRoot || (g_main && !IsWindowEnabled(g_main))) return;   // the Preferences are still closing
     KillTimer(nullptr, g_askTimer);
     g_askTimer = 0;
-    if (!g_main || g_set.size == g_startSize || GetPropW(g_main, L"DominoWindowHost")) return;
-    char text[100];
-    sprintf_s(text, "Restart Domino now to change its size to %d %%?", g_set.size);
+    int themes = ThemesRestart();
+    bool size = g_set.size != g_startSize;
+    if (!g_main || (!size && !themes) || GetPropW(g_main, L"DominoWindowHost")) return;
+    char text[100], to[40] = "";
+    if (size) sprintf_s(to, "change its size to %d %%", g_set.size);
+    sprintf_s(text, "Restart Domino now to %s%s%s?", to, size && themes ? " and " : "", !themes ? "" : themes == 1 ? "turn themes on" : "turn themes off");
     if (MessageBoxA(g_main, text, "Domino+", MB_YESNO | MB_ICONQUESTION) != IDYES || !g_main) return;
     g_restart = true;
     SendMessageA(g_main, WM_CLOSE, 0, 0);

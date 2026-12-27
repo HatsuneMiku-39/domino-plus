@@ -6,6 +6,7 @@
 //   * Menus and title bars: Windows' dark mode.
 // A theme is a small file in the "themes" folder next to Domino.exe. With "Normal" all of this
 // is ready but passes everything on unchanged, so that a theme can be chosen without starting Domino again.
+// With "Use themes" off it does nothing at all.
 #include "../common/domino.h"
 #include <dwmapi.h>
 #include <uxtheme.h>
@@ -53,6 +54,8 @@ static void UseTheme(const Theme& theme, bool normal) {
             RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
+static bool g_running = false;                         // "Use themes" was on when Domino started
+
 #include "theme_window.h"
 
 // "Domino Size.dll" draws larger menus.
@@ -80,15 +83,19 @@ static bool SettingsFile(char (&ini)[MAX_PATH]) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(instance);
+    UseDominoSize(instance);                           // for the theme window
     char ini[MAX_PATH], name[100] = "", file[MAX_PATH];
-    if (SettingsFile(ini)) GetPrivateProfileStringA("Look", "Theme", "", name, sizeof name, ini);
+    if (SettingsFile(ini)) {
+        if (!GetPrivateProfileIntA("Look", "Themes", 1, ini)) return TRUE;
+        GetPrivateProfileStringA("Look", "Theme", "", name, sizeof name, ini);
+    }
+    g_running = true;
     Theme theme = NormalTheme();
     bool chosen = name[0] && ThemeFile(name, file);
     if (chosen && !ReadTheme(file, &theme)) {
         Log("the theme %s can't be read", file);
         chosen = false;
     }
-    UseDominoSize(instance);
     UseTheme(theme, !chosen);
     HookPainting();
     HookWindows();

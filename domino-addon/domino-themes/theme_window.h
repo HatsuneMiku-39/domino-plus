@@ -17,7 +17,7 @@ static bool ThemeFile(const char* name, char (&file)[MAX_PATH]) {
 
 namespace themewindow {
 static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // the first two stay as they are: changes go to a new theme
-enum { ID_THEME = 100, ID_SAVE_AS = 102, ID_NAME, ID_COLOR = 200 };
+enum { ID_THEME = 100, ID_USE, ID_SAVE_AS, ID_NAME, ID_COLOR = 200 };
 static const int kLongestName = 40;
 
 struct State {
@@ -25,6 +25,7 @@ struct State {
     std::string name, nameBefore;                      // "": Normal
     Theme theme, before;
     bool changed, normalBefore;
+    bool use;                                          // "Use themes"
 };
 static State g;
 static HFONT g_font;
@@ -39,8 +40,15 @@ static HWND Add(HWND to, const char* cls, const char* text, DWORD style, int x, 
 }
 
 static void ShowChoice(HWND w) {                       // the chosen theme, in the window and in Domino
-    for (int i = 0; i < _countof(kParts); i++) InvalidateRect(GetDlgItem(w, ID_COLOR + i), nullptr, FALSE);
-    UseTheme(g.theme, g.name.empty());
+    CheckDlgButton(w, ID_USE, g.use ? BST_CHECKED : BST_UNCHECKED);
+    SetDlgItemTextA(w, ID_USE, g.use == g_running ? "&Use themes" : "&Use themes (after a restart)");
+    EnableWindow(GetDlgItem(w, ID_THEME), g.use);
+    EnableWindow(GetDlgItem(w, ID_SAVE_AS), g.use);
+    for (int i = 0; i < _countof(kParts); i++) {
+        EnableWindow(GetDlgItem(w, ID_COLOR + i), g.use);
+        InvalidateRect(GetDlgItem(w, ID_COLOR + i), nullptr, FALSE);
+    }
+    if (g_running) UseTheme(g.theme, !g.use || g.name.empty());
 }
 
 static void FillThemes(HWND w) {
@@ -114,6 +122,7 @@ static bool WriteTheme(HWND w, const char* name) {
 static bool Save(HWND w) {
     if (g.changed && !g.name.empty() && !WriteTheme(w, g.name.c_str())) return false;
     WritePrivateProfileStringA("Look", "Theme", g.name.empty() ? nullptr : g.name.c_str(), g.ini);
+    WritePrivateProfileStringA("Look", "Themes", g.use ? nullptr : "0", g.ini);
     return true;
 }
 
@@ -197,6 +206,7 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         g_font = (HFONT)SendMessageA(GetWindow(w, GW_OWNER), WM_GETFONT, 0, 0);   // Domino's
         Add(w, "STATIC", "&Theme:", SS_CENTERIMAGE, 8, 8, 30, 12, -1);
         Add(w, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 40, 8, 90, 120, ID_THEME);
+        Add(w, "BUTTON", "", BS_AUTOCHECKBOX | WS_TABSTOP, 138, 9, 108, 10, ID_USE);
         const int rows = (_countof(kParts) + 1) / 2;
         for (int i = 0; i < _countof(kParts); i++) {
             int x = 8 + 122 * (i / rows), y = 30 + 15 * (i % rows);
@@ -228,12 +238,15 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         ShowChoice(w);
     } else if (id >= ID_COLOR && id < ID_COLOR + (int)_countof(kParts) && HIWORD(wp) == BN_CLICKED) {
         PickColor(w, id - ID_COLOR);
+    } else if (id == ID_USE) {
+        g.use = IsDlgButtonChecked(w, ID_USE) == BST_CHECKED;
+        ShowChoice(w);
     } else if (id == ID_SAVE_AS) {
         SaveAs(w);
     } else if (id == IDOK) {
         if (Save(w)) EndDialog(w, IDOK);
     } else if (id == IDCANCEL) {
-        UseTheme(g.before, g.normalBefore);
+        if (g_running) UseTheme(g.before, g.normalBefore);
         EndDialog(w, IDCANCEL);
     }
     return TRUE;
@@ -248,7 +261,14 @@ extern "C" __declspec(dllexport) void DominoThemesWindow(HWND owner, const char*
     g.ini = ini;
     g.before = g_theme;
     g.normalBefore = g_normal;
+    g.use = GetPrivateProfileIntA("Look", "Themes", 1, ini) != 0;
     g.theme = NormalTheme();
     if (name[0] && ThemeFile(name, file) && ReadTheme(file, &g.theme)) g.name = name;
     Open(owner, L"Theme", 250, 194, Proc, 0);
+}
+
+// 0, or what a restart is needed for: 1 = to turn themes on, 2 = off.
+extern "C" __declspec(dllexport) int DominoThemesRestart(const char* ini) {
+    bool use = GetPrivateProfileIntA("Look", "Themes", 1, ini) != 0;
+    return use == g_running ? 0 : use ? 1 : 2;
 }

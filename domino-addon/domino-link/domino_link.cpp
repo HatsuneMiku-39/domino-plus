@@ -568,7 +568,6 @@ static void SaveIfHostIsGone() {
     Log("the plugin window is gone: saved a backup");
 }
 
-static void AskForRestart();
 static LRESULT CALLBACK BeforeWndProcHook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         auto c = (CWPSTRUCT*)lp;

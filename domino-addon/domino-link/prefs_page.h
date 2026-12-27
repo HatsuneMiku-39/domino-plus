@@ -30,10 +30,21 @@ static ThemesWindowFn ThemesWindow() {
     return m ? (ThemesWindowFn)GetProcAddress(m, "DominoThemesWindow") : nullptr;
 }
 
+static int ThemesRestart() {                            // 0, or what Domino has to start again for: 1 = themes on, 2 = off
+    HMODULE m = GetModuleHandleA("Domino Themes.dll");
+    auto restart = m ? (int (*)(const char*))GetProcAddress(m, "DominoThemesRestart") : nullptr;
+    return restart ? restart(g_ini) : 0;
+}
+
 // "Domino Size.dll" makes Domino larger. It reads its setting when Domino starts.
 static const int kSizes[] = {100, 125, 150, 175, 200};
 static bool HasSize() { return GetModuleHandleA("Domino Size.dll") != nullptr; }
 
+static void ShowVersion() {
+    SetDlgItemTextA(g_page, ID_VERSION, g_pending.size != g_startSize || ThemesRestart() ? "Restart Domino to see it." : "Domino+ " DOMINO_PLUS_VERSION);
+}
+
+static void AskForRestart();                           // restart.h
 static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) return FALSE;
     if (msg == WM_DRAWITEM) {       // the title, looks like Domino's
@@ -72,9 +83,12 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (id == ID_SIZE && code == CBN_SELCHANGE) {
         int i = (int)SendMessageA((HWND)lp, CB_GETCURSEL, 0, 0);
         if (i >= 0) g_pending.size = (int)SendMessageA((HWND)lp, CB_GETITEMDATA, i, 0);
-        SetDlgItemTextA(page, ID_VERSION, g_pending.size != g_startSize ? "Restart Domino to see it." : "Domino+ " DOMINO_PLUS_VERSION);
+        ShowVersion();
     } else if (id == ID_THEME && code == BN_CLICKED) {
+        int before = ThemesRestart();
         ThemesWindow()(g_prefRoot, g_ini);
+        ShowVersion();
+        if (ThemesRestart() && !before) AskForRestart();   // once the Preferences are closed
     }
     return FALSE;
 }
@@ -116,7 +130,8 @@ static void FillPage() {
     SetWindowTextA(AddControl(L"BUTTON", L"", BS_GROUPBOX, 0, 150, 257, 32, ID_LOOP_TITLE), loop::kTitle);
     const wchar_t* loopButtons[] = {L"Down&load", L"Set &up", L"Chec&k", L"U&ndo setup"};
     for (int i = 0; i < 4; i++) AddControl(L"BUTTON", loopButtons[i], BS_PUSHBUTTON | WS_TABSTOP, 8 + 61 * i, 162, 58, 14, ID_LOOP_GET + i);
-    HWND version = AddControl(L"STATIC", L"Domino+ " DOMINO_PLUS_VERSION, 0, 2, 188, 96, 10, ID_VERSION);
+    AddControl(L"STATIC", L"", 0, 2, 188, 96, 10, ID_VERSION);
+    ShowVersion();
     if (HasSize()) {
         AddControl(L"STATIC", L"Si&ze:", SS_CENTERIMAGE, 102, 187, 20, 12);
         HWND size = AddControl(L"COMBOBOX", L"", list, 124, 186, 58, 90, ID_SIZE);
@@ -127,7 +142,6 @@ static void FillPage() {
             SendMessageA(size, CB_SETITEMDATA, i, s);
             if (s <= g_pending.size) SendMessageA(size, CB_SETCURSEL, i, 0);
         }
-        if (g_pending.size != g_startSize) SetWindowTextA(version, "Restart Domino to see it.");
     }
     if (ThemesWindow()) AddControl(L"BUTTON", L"&Theme...", BS_PUSHBUTTON | WS_TABSTOP, 191, 186, 58, 14, ID_THEME);
     g_keyboards = KeyboardChoices(&g_keyboard);
