@@ -48,7 +48,7 @@ says what is still missing. In FL you can add to the names (`A01 Bass`).
 `live-sync\fl-studio-templates` into
 `Documents\Image-Line\FL Studio\Projects\Templates\Domino`. Restart FL Studio.
 
-**The dot** right of **Domino+** in Domino shows the connection. Click it to see what is going on, for
+**The dot** right of **Domino+** in Domino shows the connection. Point at it or click it to see what is going on, for
 **Send everything again** and **Disconnect**.
 
 - **Grey:** waiting for FL Studio. Open a Domino Live project there.

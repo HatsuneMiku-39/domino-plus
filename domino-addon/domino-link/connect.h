@@ -5,6 +5,7 @@
 #include "../common/bar_dot.h"
 #include "../../live-sync/src/connect_share.h"
 #include "../../live-sync/src/live_share.h"
+#include "hint.h"
 
 namespace startfl { static void AppendProjects(HMENU m); static bool Running(); }   // start_fl.h
 
@@ -202,12 +203,25 @@ static void ShowDot(int state) {                       // always right of Domino
     if (dot.top > before.top + 2) PutDot(state, false);
 }
 
+static std::wstring NextStep() {                       // or what is wrong
+    std::wstring text;
+    LONG choices;
+    State(&text, &choices);
+    if (g_waiting && startfl::Running()) text = L"Open a Domino Live project in FL Studio, or add Domino Live to a mixer track.";
+    return text;
+}
+
 static void Refresh() {
     std::wstring text;
     LONG choices;
     if (!On() && g_timer) KillTimer(nullptr, g_timer), g_timer = 0;   // disconnected, or another Domino is connected now
     if (On() && !g_timer) return;
-    ShowDot(On() ? State(&text, &choices) : -1);
+    int state = On() ? State(&text, &choices) : -1;
+    ShowDot(state);
+    RECT dot;
+    HMENU bar = g_main ? GetMenu(g_main) : nullptr;
+    bool seen = state >= 0 && g_shown >= 0 && bar && IsWindowVisible(g_main) && !IsIconic(g_main) && GetMenuItemRect(g_main, bar, GetMenuItemCount(bar) - 1, &dot);
+    hint::Look(seen ? &dot : nullptr, state == CONNECT_OK, MenuIsOpen(), NextStep);
 }
 static VOID CALLBACK Timer(HWND, UINT, UINT_PTR, DWORD) { Refresh(); }
 
@@ -216,6 +230,7 @@ static void Connect(bool clicked) {
     if (!g_connected) g_connected = (volatile LONG*)SharedMemory(ConnectedName(), sizeof(LONG));
     if (!g_connected) return;
     g_share->clicked = clicked;
+    if (clicked) hint::Clicked();
     InterlockedExchange(g_connected, (LONG)GetCurrentProcessId());
     wchar_t name[64];
     LiveStartName(name, GetCurrentProcessId());
@@ -249,15 +264,14 @@ static void Start() {                                  // Domino's window and me
 static void End(bool again) {                          // the window is going away
     if (again && On()) SetEnvironmentVariableA("DominoPlusConnect", "1");
     if (g_timer) KillTimer(nullptr, g_timer), g_timer = 0;
+    if (hint::g_window) DestroyWindow(hint::g_window), hint::g_window = nullptr;
     if (g_connected) InterlockedCompareExchange(g_connected, 0, (LONG)GetCurrentProcessId());
 }
 
 static void Fill() {
     while (DeleteMenu(g_menu, 0, MF_BYPOSITION)) {}
-    std::wstring text;
-    LONG choices;
-    State(&text, &choices);
-    if (g_waiting && startfl::Running()) text = L"Open a Domino Live project in FL Studio, or add Domino Live to a mixer track.";
+    std::wstring text = NextStep();
+    LONG choices = g_newPlugin ? g_share->choices : 0;
     for (size_t i = 0; (i = text.find(L'&', i)) != std::wstring::npos; i += 2) text.insert(i, L"&");
     AppendMenuW(g_menu, MF_STRING | MF_GRAYED, 0, text.c_str());
     AppendMenuW(g_menu, MF_SEPARATOR, 0, nullptr);

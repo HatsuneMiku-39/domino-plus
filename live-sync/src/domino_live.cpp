@@ -1014,7 +1014,7 @@ struct Live : FlPlugin {
         if (lastPart < 0)
             return Status(L"\u26A0 No Domino channels here. Use the Domino Live template, or name a channel A01.", true);
         if (!noPart.empty())
-            return Status(L"\u26A0 " + Wide((list(noPart) + "there is no pattern \"Domino " + PartName(noPart[0]) + "\" in this project.").c_str()), true);
+            return Status(L"\u26A0 " + Wide((list(noPart) + "there is no pattern \"Domino " + PartName(noPart[0]) + "\" in this project. Add it and put it in the playlist.").c_str()), true);
         if (!missing.empty()) {
             std::string last = PartName(lastPart), text = list(missing);
             text += missing[0] > lastPart ? "this FL project only goes up to " + last + "." : "this FL project doesn't have " + std::string(missing.size() == 1 ? "it." : "them.");
