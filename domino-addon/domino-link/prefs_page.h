@@ -122,7 +122,7 @@ static void FillPage() {
     HWND tempo = AddControl(L"BUTTON", L"&Send tempo", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 47, 100, 10, ID_TEMPO);
     AddControl(L"STATIC", L"Recording o&ffset:", label, 8, 61, 66, 12);
     AddNumber(ID_OFFSET, ID_OFFSET_SPIN, 76, 60, g_pending.offset, kMaxOffset, 5);
-    AddControl(L"STATIC", L"ms  (FL 21: 50)", label, 122, 61, 100, 12);
+    AddControl(L"STATIC", L"ms", label, 122, 61, 100, 12);
     AddControl(L"BUTTON", L"MIDI keyboard", BS_GROUPBOX, 0, 84, 257, 30);
     HWND keys = AddControl(L"COMBOBOX", L"", list, 8, 95, 176, 100, ID_KEYBOARD);
     AddControl(L"BUTTON", L"Domino Window plugin", BS_GROUPBOX, 0, 119, 257, 26);
