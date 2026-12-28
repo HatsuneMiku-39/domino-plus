@@ -130,7 +130,7 @@ static bool ReadSong(void* song, dms::Song& out, bool sources = false) {
     return ok;
 }
 
-// "A1 Lead" on port A, channel 1 is "Lead": FL's channel already starts with its code.
+// "A1 Lead", "A01 - Lead" or "a1: Lead" on port A, channel 1 is "Lead": FL's channel already starts with its code.
 static std::wstring TrackName(const dms::Track& t) {
     wchar_t w[256];
     int n = t.name.empty() ? 0 : MultiByteToWideChar(CP_ACP, 0, t.name.data(), (int)(std::min)(t.name.size(), (size_t)255), w, 255);
@@ -145,8 +145,8 @@ static std::wstring TrackName(const dms::Track& t) {
         wchar_t code[8];
         swprintf_s(code, form, L'A' + t.port, t.channel + 1);
         size_t k = wcslen(code);
-        if (_wcsnicmp(s.c_str(), code, k) || (s.size() > k && s[k] != L' ')) continue;
-        s.erase(0, k);
+        if (_wcsnicmp(s.c_str(), code, k) || (s.size() > k && !wcschr(L" \x3000-_:.,", s[k]))) continue;
+        s.erase(0, (std::min)(s.find_first_not_of(L" \x3000-_:.,", k), s.size()));
         trim();
         break;
     }
