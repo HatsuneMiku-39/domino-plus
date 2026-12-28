@@ -709,6 +709,38 @@ static HFONT WINAPI HookCreateFont(int h, int w, int e, int o, int weight, DWORD
     return g_realCreateFont(h, w, e, o, weight, italic, underline, strike, charset, out, clip, quality, pitch, face);
 }
 
+// Domino turns its text into Unicode with the page of the user's regional format, but the text has the system's page. With
+// different ones Japanese names were unreadable. The arrow keys are always Japanese, on any system: "Ctrl+" 81 A9.
+typedef decltype(&MultiByteToWideChar) ToWideFn;
+static ToWideFn g_realToWide = MultiByteToWideChar;
+static int WINAPI HookToWide(UINT page, DWORD flags, LPCCH s, int n, LPWSTR out, int room) {
+    if (page != CP_THREAD_ACP || !s || !n) return g_realToWide(page, flags, s, n, out, room);
+    int size = n < 0 ? (int)strlen(s) + 1 : n, from = 0;
+    std::wstring w;
+    auto add = [&](int begin, int end) {
+        int k = end > begin ? g_realToWide(CP_ACP, flags, s + begin, end - begin, nullptr, 0) : 0;
+        if (k <= 0) return;
+        size_t old = w.size();
+        w.resize(old + k);
+        g_realToWide(CP_ACP, flags, s + begin, end - begin, &w[old], k);
+    };
+    for (int i = 0; i + 1 < size; i++) {
+        BYTE key = (BYTE)s[i + 1];
+        char next = i + 2 < size ? s[i + 2] : 0;
+        if ((BYTE)s[i] != 0x81 || key < 0xA8 || key > 0xAB || (i && s[i - 1] != '+' && s[i - 1] != '(') || (next && next != ')')) continue;
+        add(from, i);
+        w += L"\x2192\x2190\x2191\x2193"[key - 0xA8];   // right, left, up, down
+        from = ++i + 1;
+    }
+    add(from, size);
+    int all = (int)w.size();
+    if (!room) return all;
+    memcpy(out, w.data(), min(all, room) * sizeof(wchar_t));   // also if there isn't enough room: Domino leaves out the 0
+    if (all <= room) return all;
+    SetLastError(ERROR_INSUFFICIENT_BUFFER);
+    return 0;
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(instance);
@@ -728,6 +760,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 #endif
     g_realCreateFont = CreateFontA;
     PatchImport("GDI32.dll", "CreateFontA", (void*)&HookCreateFont);
+    PatchImport("KERNEL32.dll", "MultiByteToWideChar", (void*)&HookToWide);
     g_realOpen = (MidiOutOpenFn)PatchImport("WINMM.dll", "midiOutOpen", (void*)&HookMidiOutOpen);
     if (!g_realOpen) g_realOpen = (MidiOutOpenFn)GetProcAddress(GetModuleHandleA("winmm.dll"), "midiOutOpen");
     g_realGetMessageA = (GetMessageAFn)PatchImport("USER32.dll", "GetMessageA", (void*)&HookGetMessageA);
