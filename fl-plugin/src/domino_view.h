@@ -63,7 +63,7 @@ static int TextWidth(Plugin* p, HWND c) {
     return s.cx;
 }
 
-// Domino+ menu | Open Domino, while it isn't in here | button and texts, when there is something to say
+// Window menu | Open Domino, while it isn't in here | button and texts, when there is something to say
 static void LayoutBar(Plugin* p) {
     int x = 4;
     auto place = [&](HWND c, bool show, int w, bool text) {
@@ -477,7 +477,7 @@ static bool OpenView(Plugin* p, HWND parent) {
         SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof m, &m, 0);
         p->font = CreateFontIndirectW(&m.lfMessageFont);
     }
-    AddControl(p, L"BUTTON", L"Domino+ \u25BE", ID_MENU);
+    AddControl(p, L"BUTTON", L"Window \u25BE", ID_MENU);
     p->btnMain = AddControl(p, L"BUTTON", L"Open Domino", ID_MAIN);
     p->status = AddControl(p, L"STATIC", L"", ID_STATUS);
     if (p->addControls) p->addControls(p);
