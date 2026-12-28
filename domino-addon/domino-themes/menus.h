@@ -42,6 +42,19 @@ static void MenuBack(HMENU menu, bool ours) {
     else g_backs.erase(menu);
 }
 
+// The letters of an entry that Domino has drawn, black or grey on its own background.
+static void EntryText(Pixel* p, int stride, int w, int h, Pixel back, Pixel text) {
+    Pixel own = p[w - 1] & 0xFFFFFF;                   // beside them
+    if (p[w - 1] == kUntouched || Brightness(own) < 200) return;
+    bool lessColor = !SizeIsOn() && Brightness(text) > Brightness(back);   // the size add-on looks for the letters again
+    auto part = [&](Pixel c, int s) { int o = own >> s & 255; return max(0, o - (int)(c >> s & 255)) * 255 / o; };
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            Pixel& c = p[(size_t)y * stride + x];
+            if (!Done(c) && c != kUntouched) c = ToColor(LetterDot(ToColor(back), ToColor(text), part(c, 16), part(c, 8), part(c, 0), lessColor)) | kDone;
+        }
+}
+
 // Behind a tick Windows draws light blue. Icons are marked, so they aren't changed.
 static void TickBack(Pixel* p, int stride, int w, int h, const Theme& t, Pixel back) {
     for (int y = 0; y < h; y++)
@@ -62,29 +75,44 @@ static LRESULT DrawDominos(const Themed& t, HWND w, WPARAM wp, const DRAWITEMSTR
     }
     bool lit = (d.itemState & ODS_SELECTED) && !(d.itemState & (ODS_GRAYED | ODS_DISABLED));
     b.theme = lit ? &g_menuLit : &g_menus;
-    HFONT grey = nullptr;                              // letters with coloured edges can't be recoloured well
-    LOGFONTW f;
-    if (GetObjectW(GetCurrentObject(b.dc, OBJ_FONT), sizeof f, &f)) {
-        f.lfQuality = ANTIALIASED_QUALITY;
-        SelectObject(b.dc, grey = CreateFontIndirectW(&f));
-    }
     d.hDC = b.dc;
     d.itemState &= ~ODS_SELECTED;                      // the colour under the mouse is ours
     d.itemAction = ODA_DRAWENTIRE;
     LRESULT done = Old(t, w, WM_DRAWITEM, wp, (LPARAM)&d);
-    if (grey) {
-        SelectObject(b.dc, GetStockObject(SYSTEM_FONT));
-        DeleteObject(grey);
-    }
     Pixel back = lit ? Mix(g_theme.selection, g_theme.menuText, 1, 4) : g_theme.selection;
-    b.Area(d.rcItem, [&](Pixel* p, int stride, int pw, int ph) { TickBack(p, stride, pw, ph, g_theme, back); });
+    RECT icon = d.rcItem, text = d.rcItem;
+    icon.right = text.left = min(d.rcItem.right, d.rcItem.left + MulDiv(d.rcItem.bottom - d.rcItem.top, 28, 22));
+    b.Area(icon, [&](Pixel* p, int stride, int pw, int ph) { TickBack(p, stride, pw, ph, g_theme, back); });
+    b.Area(text, [&](Pixel* p, int stride, int pw, int ph) { EntryText(p, stride, pw, ph, b.theme->panel, b.theme->text); });
     b.End();
     if (!SizeIsOn()) FinishItem(&from);                // else "Domino Size.dll" does it
     return done;
 }
 
+// While a menu fades in, Windows can leave out what is between its entries and around them. So it is drawn once more
+// when it is there, and again when it has faded in.
+static HMENU g_opened = nullptr;                       // not drawn again yet
+static HWND g_openedWindow = nullptr;
+static void DrawAgain(HWND menu) {
+    char cls[16];
+    if (IsWindowVisible(menu) && GetClassNameA(menu, cls, sizeof cls) && !strcmp(cls, "#32768"))
+        RedrawWindow(menu, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW);
+}
+static void MenuIsThere(HWND menu) {
+    if (!g_opened || (HMENU)SendMessageA(menu, 0x1E1, 0, 0) != g_opened) return;   // MN_GETHMENU
+    g_opened = nullptr;
+    DrawAgain(g_openedWindow = menu);
+    static UINT_PTR timer = 0;
+    timer = SetTimer(nullptr, timer, 300, [](HWND, UINT, UINT_PTR id, DWORD) {
+        KillTimer(nullptr, id);
+        timer = 0;
+        DrawAgain(g_openedWindow);
+    });
+}
+
 static void PrepareMenu(HMENU menu) {                  // it opens now; Domino or Domino Link has set its entries up
     if (g_normal) return;
+    g_opened = g_theme.colorMenus ? menu : nullptr;
     if (g_theme.colorMenus && !SizeIsOn()) MenuOpens(menu);
     MenuBack(menu, g_theme.colorMenus);
 }
@@ -93,6 +121,9 @@ static bool OpenMenu(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LR
     switch (msg) {
         case WM_UNINITMENUPOPUP:
             MenuCloses((HMENU)wp);
+            return false;
+        case WM_ENTERIDLE:
+            if (wp == MSGF_MENU) MenuIsThere((HWND)lp);
             return false;
         case WM_MEASUREITEM: {
             auto m = (MEASUREITEMSTRUCT*)lp;
@@ -139,10 +170,10 @@ static bool MenuBar(HWND w, UINT msg, LPARAM lp) {
         UINT state = item->draw.itemState;
         bool lit = (state & (ODS_HOTLIGHT | ODS_SELECTED)) != 0, grey = (state & (ODS_GRAYED | ODS_DISABLED | ODS_INACTIVE)) != 0;
         HDC dc = item->bar.dc;
-        FillRect(dc, &item->draw.rcItem, MappedBrush(ToColor(lit ? g_theme.selection : g_theme.panel)));
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, grey ? Mapped(COLOR_GRAYTEXT) : ToColor(g_theme.text));
-        DrawTextW(dc, text, -1, &item->draw.rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (state & ODS_NOACCEL ? DT_HIDEPREFIX : 0));
+        COLORREF back = ToColor(lit ? g_theme.selection : g_theme.panel);
+        FillRect(dc, &item->draw.rcItem, MappedBrush(back));
+        MenuText(dc, text, item->draw.rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (state & ODS_NOACCEL ? DT_HIDEPREFIX : 0),
+                 grey ? Mapped(COLOR_GRAYTEXT) : ToColor(g_theme.text), back);
         return true;
     }
     return false;
