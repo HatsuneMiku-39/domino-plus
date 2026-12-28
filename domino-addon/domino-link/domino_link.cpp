@@ -700,6 +700,15 @@ extern "C" __declspec(dllexport) const DominoLinkApi* DominoLinkGet() {   // on 
     return &api;
 }
 
+// The numbers beside MEAS and TEMPO: the English Domino asks for MS Sans Serif, the original for MS Gothic.
+typedef decltype(&CreateFontA) CreateFontAFn;
+static CreateFontAFn g_realCreateFont = nullptr;
+static HFONT WINAPI HookCreateFont(int h, int w, int e, int o, int weight, DWORD italic, DWORD underline, DWORD strike, DWORD charset,
+                                   DWORD out, DWORD clip, DWORD quality, DWORD pitch, LPCSTR face) {
+    if (h == 15 && weight == FW_BOLD && face && !strcmp(face, "MS Sans Serif")) face = "MS Gothic";
+    return g_realCreateFont(h, w, e, o, weight, italic, underline, strike, charset, out, clip, quality, pitch, face);
+}
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(instance);
@@ -717,6 +726,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 #ifdef DOMINO_LINK_TEST
     fake::Install(PatchImport);
 #endif
+    g_realCreateFont = CreateFontA;
+    PatchImport("GDI32.dll", "CreateFontA", (void*)&HookCreateFont);
     g_realOpen = (MidiOutOpenFn)PatchImport("WINMM.dll", "midiOutOpen", (void*)&HookMidiOutOpen);
     if (!g_realOpen) g_realOpen = (MidiOutOpenFn)GetProcAddress(GetModuleHandleA("winmm.dll"), "midiOutOpen");
     g_realGetMessageA = (GetMessageAFn)PatchImport("USER32.dll", "GetMessageA", (void*)&HookGetMessageA);

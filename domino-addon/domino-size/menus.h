@@ -101,10 +101,9 @@ static void DrawInPlugin(HWND w, DRAWITEMSTRUCT* d, const Item& i) {
         if (lit) DrawThemeBackground(t, d->hDC, MENU_BARITEM, d->itemState & ODS_SELECTED ? 3 : 2, &r, nullptr);
         CloseThemeData(t);
     }
-    SetBkMode(d->hDC, TRANSPARENT);
     bool grey = (d->itemState & (ODS_GRAYED | ODS_DISABLED)) != 0;
-    SetTextColor(d->hDC, themed ? grey ? c.barGrey : c.barText : GetSysColor(grey ? COLOR_GRAYTEXT : COLOR_MENUTEXT));
-    DrawTextW(d->hDC, i.text.c_str(), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (d->itemState & ODS_NOACCEL ? DT_HIDEPREFIX : 0));
+    MenuText(d->hDC, i.text.c_str(), r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (d->itemState & ODS_NOACCEL ? DT_HIDEPREFIX : 0),
+             themed ? grey ? c.barGrey : c.barText : GetSysColor(grey ? COLOR_GRAYTEXT : COLOR_MENUTEXT), themed ? lit ? c.barLit : c.bar : RGB(255, 255, 255));
     SelectObject(d->hDC, old);
 }
 

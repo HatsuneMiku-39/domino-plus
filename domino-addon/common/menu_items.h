@@ -1,6 +1,7 @@
 // The entries of an open menu, drawn by us: for a theme's colours and for a larger Domino. They are Windows' again when
 // the menu closes. Before this file: Real(n), RealDown(n) and g_percent for the size, ThemeColors(&c) for the colours.
 #pragma once
+#include <math.h>
 #include <map>
 #include <string>
 #include <vector>
@@ -33,6 +34,56 @@ static SIZE TextSize(const std::wstring& s) {
 static void Fill(HDC dc, const RECT& r, COLORREF c) {
     SetDCBrushColor(dc, c);
     FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+}
+
+static int Light(COLORREF c) { return (GetRValue(c) * 77 + GetGValue(c) * 150 + GetBValue(c) * 29) >> 8; }
+
+// A dot of a letter. Red, green and blue: how much of it the letter covers, 0 to 255. Windows' smooth letters have
+// coloured edges. On white nobody sees them, but light letters on a dark menu look blurry: there they get less of them.
+static COLORREF LetterDot(COLORREF back, COLORREF text, int red, int green, int blue, bool lessColor) {
+    static const auto full = [] {                      // and a little more weight
+        std::vector<int> v(256);
+        for (int i = 0; i < 256; i++) v[i] = (int)(255 * pow(i / 255.0, 0.85) + 0.5);
+        return v;
+    }();
+    if (lessColor) {
+        int all = red + green + blue;
+        red = full[(red * 9 + all * 2) / 15], green = full[(green * 9 + all * 2) / 15], blue = full[(blue * 9 + all * 2) / 15];
+    }
+    auto mix = [](int a, int b, int part) { return a + (b - a) * part / 255; };
+    return RGB(mix(GetRValue(back), GetRValue(text), red), mix(GetGValue(back), GetGValue(text), green), mix(GetBValue(back), GetBValue(text), blue));
+}
+
+// DrawTextW, with the DC's font, on an area that is filled with back.
+static void MenuText(HDC dc, const wchar_t* text, RECT r, UINT format, COLORREF color, COLORREF back) {
+    int w = r.right - r.left, h = r.bottom - r.top;
+    DWORD* dots = nullptr;
+    BITMAPINFO bi = {};
+    bi.bmiHeader = {sizeof bi.bmiHeader, w, -h, 1, 32};
+    HDC m = Light(color) > Light(back) && w > 0 && h > 0 ? CreateCompatibleDC(dc) : nullptr;   // else as Windows does it
+    HBITMAP b = m ? CreateDIBSection(m, &bi, DIB_RGB_COLORS, (void**)&dots, nullptr, 0) : nullptr;
+    if (b) {
+        HGDIOBJ old = SelectObject(m, b), oldFont = SelectObject(m, GetCurrentObject(dc, OBJ_FONT));
+        memset(dots, 0xFF, (size_t)w * h * 4);
+        SetBkMode(m, TRANSPARENT);
+        SetTextColor(m, 0);
+        RECT all = {0, 0, w, h};
+        DrawTextW(m, text, -1, &all, format);
+        GdiFlush();
+        for (int i = 0; i < w * h; i++) {
+            COLORREF c = LetterDot(back, color, 255 - (dots[i] >> 16 & 255), 255 - (dots[i] >> 8 & 255), 255 - (dots[i] & 255), true);
+            dots[i] = GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c);
+        }
+        SetDIBitsToDevice(dc, r.left, r.top, w, h, 0, 0, 0, h, dots, &bi, DIB_RGB_COLORS);
+        SelectObject(m, oldFont);
+        SelectObject(m, old);
+        DeleteObject(b);
+    } else {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, color);
+        DrawTextW(dc, text, -1, &r, format);
+    }
+    if (m) DeleteDC(m);
 }
 
 static MenuColors NormalMenus() {                      // like Windows' own
@@ -176,11 +227,11 @@ static void DrawItem(DRAWITEMSTRUCT* d, const Item& i) {
             SelectObject(from, was);
             DeleteDC(from);
         } else if (d->itemState & ODS_CHECKED) DrawMark(dc, mark, (i.type & MFT_RADIOCHECK) != 0, color);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, color);
         RECT t = {Real(kLeft), 0, w - Real(kRight), h};
-        DrawTextW(dc, i.text.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | (d->itemState & ODS_NOACCEL ? DT_HIDEPREFIX : 0));
-        if (!i.keys.empty()) DrawTextW(dc, i.keys.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+        COLORREF back = lit ? c.lit : c.back;
+        MenuText(dc, i.text.c_str(), t, DT_SINGLELINE | DT_VCENTER | (d->itemState & ODS_NOACCEL ? DT_HIDEPREFIX : 0), color, back);
+        t.left = max(t.left, t.right - TextSize(i.keys).cx - Real(2));
+        if (!i.keys.empty()) MenuText(dc, i.keys.c_str(), t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX, color, back);
         if (i.sub) DrawArrow(dc, w, h / 2, color);
     }
     BitBlt(d->hDC, all.left, all.top, w, h, dc, 0, 0, SRCCOPY);
