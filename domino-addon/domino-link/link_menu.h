@@ -15,8 +15,8 @@ static const wchar_t* const kOwnProp = L"DominoPlusMenu";       // on Domino's w
 static const wchar_t* const kMessage = L"DominoLinkSetSettings";      // to Domino's window, wParam: the new settings
 static const int kPreferences = 32793;             // Domino's own command
 enum { ID_FIRST = 0x7E80, ID_PREROLL = ID_FIRST, ID_OFFSET = 0x7EA0, ID_TEMPO = 0x7EB0, ID_VALUES, ID_THIS_DOMINO,
-       ID_CONNECT, ID_DISCONNECT, ID_LIVE_SEND, ID_LIVE_DOMINO, ID_LIVE_FL, ID_START_FL, ID_LAUNCH_FL,
-       ID_PROJECT, ID_LAST = 0x7EBF };
+       ID_CONNECT, ID_DISCONNECT, ID_LIVE_SEND, ID_LIVE_DOMINO, ID_LIVE_FL, ID_LAUNCH_FL,
+       ID_PROJECT, ID_TEMPLATE = ID_PROJECT + 3, ID_LAST = 0x7EBF };
 
 struct Values {
     int amount, unit;      // pre-roll; unit 0 = 16th notes, 1 = beats

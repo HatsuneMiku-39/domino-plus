@@ -59,8 +59,8 @@ Only FL Studio is tested.
 
 What you write in Domino appears in FL Studio by itself. The FL Studio setup above installs it.
 
-1. In Domino, click **Domino+ → FL Studio → Launch Domino template**. It opens a new FL project for
-   your song.
+1. In Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a size. It opens a
+   new FL project for your song.
 2. Is FL already open? In FL, click **File → New from template → Domino → Domino Live A1-A16**. In
    Domino, click **Domino+ → FL Studio → Connect Domino Live**.
 

@@ -134,6 +134,11 @@ struct Live : FlPlugin {
     bool undoKnown = false;
     ULONGLONG lastState = 0;
     std::vector<std::string> channelNames;
+    LiveTracks* tracks = nullptr;                  // the names of Domino's tracks; null: an older Domino
+    HANDLE tracksMap = nullptr;
+    LONG tracksVersion = 0;
+    BYTE hasTrack[256] = {};                       // Domino has a track for it
+    std::string names[256], named[256];            // what the channels should be called after "A01", and what they were given
     std::vector<std::pair<int, std::string>> stray[256];   // channels that have notes of this part, to be emptied: place, name
     bool elsewhere[256] = {};                      // it only has notes on channels that aren't Domino's
     int shownPattern = 0, picked = -1;             // the pattern in the piano roll, the channel that was selected for it
@@ -313,6 +318,10 @@ struct Live : FlPlugin {
         if (!share) return;
         share->alive = 0;                          // Domino plays everything itself again
         share->playing = share->follow = 0;
+        if (tracks) UnmapViewOfFile(tracks);
+        if (tracksMap) CloseHandle(tracksMap);
+        tracks = nullptr;
+        tracksMap = nullptr;
         if (old) UnmapViewOfFile(old);
         if (oldMap) CloseHandle(oldMap);
         old = share;
@@ -374,6 +383,11 @@ struct Live : FlPlugin {
         sent = false;
         InterlockedIncrement(&s->request);         // what is there may be old: have the song read now
         share = s;
+        LiveTracksName(name, pid);
+        tracksMap = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+        tracks = tracksMap ? (LiveTracks*)MapViewOfFile(tracksMap, FILE_MAP_READ, 0, 0, sizeof(LiveTracks)) : nullptr;
+        tracksVersion = 0;
+        memset(hasTrack, 0, sizeof hasTrack);
         return true;
     }
     bool Fetch() {                                 // copies the notes when there is a new version
@@ -409,6 +423,7 @@ struct Live : FlPlugin {
             if (k.port < 16 && k.channel < 16) part[k.port * 16 + k.channel].push_back(k);
         // A new project doesn't take a song that was already open in Domino without asking
         bool clicked = line && InterlockedExchange(&line->clicked, 0);   // unless someone just clicked Connect
+        if (other) for (auto& i : named) i.clear();
         if (first || other) paused = bound ? !SameSong() : first && !notes.empty() && !clicked;
         if (!paused) Bind();
         return true;
@@ -596,6 +611,7 @@ struct Live : FlPlugin {
         if (opening) {
             ForgetFl();
             for (NotesPtr& b : base) b = nullptr;
+            for (auto& i : named) i.clear();
             for (auto& s : stray) s.clear();
         }
         if (!stamp) return;
@@ -915,6 +931,55 @@ struct Live : FlPlugin {
         py::Run(code + "): channels.selectChannel(i, 1, 1)", none);
     }
 
+    void ReadTracks() {
+        if (!tracks) return;
+        LONG lock = tracks->lock, v = tracks->version;
+        if (v != tracksVersion && !(lock & 1)) {
+            static wchar_t got[256][48];
+            MemoryBarrier();
+            BYTE has[256];
+            memcpy(got, tracks->names, sizeof got);
+            memcpy(has, tracks->there, sizeof has);
+            MemoryBarrier();
+            if (tracks->lock != lock) return;
+            tracksVersion = v;
+            memcpy(hasTrack, has, sizeof has);
+            for (int p = 0; p < 256; p++) {
+                char utf8[200] = "";
+                got[p][47] = 0;
+                WideCharToMultiByte(CP_UTF8, 0, got[p], -1, utf8, sizeof utf8, nullptr, nullptr);
+                names[p] = utf8;
+            }
+        }
+    }
+    // Domino's track names, after "A01" in the names of FL's channels. A name changed in FL stays until Domino's changes.
+    void WriteNames() {
+        if (!tracks || opened || !saves.empty()) return;   // a saved file is still being compared with the channels
+        for (int p = 0; p < 256; p++) {
+            int c = slots[p].channel;
+            if (names[p] == named[p] || c < 0 || c >= (int)channelNames.size()) continue;
+            if (PartOf(channelNames[c].c_str()) != p) continue;   // found by its mixer track: it has a name of its own
+            std::string name = PartName(p) + (names[p].empty() ? "" : " " + names[p]), out;
+            if (name != channelNames[c]) {
+                auto text = [](const std::string& s) {
+                    std::string hex;
+                    char h[3];
+                    for (unsigned char k : s) sprintf_s(h, "%02x", k), hex += h;
+                    return "bytes.fromhex('" + hex + "').decode('utf-8', 'replace')";
+                };
+                std::string at = std::to_string(c);
+                if (!py::Run("import channels\nif " + at + " < channels.channelCount(1) and channels.getChannelName(" + at + ", 1) == " + text(channelNames[c]) +
+                             ":\n    channels.setChannelName(" + at + ", " + text(name) + ", 1)\n    say(1)", out) || out != "1") {
+                    nextTable = 0;                 // the channels changed since the table was read
+                    return;
+                }
+                channelNames[c] = name;
+                undoKnown = false;                 // it may be a step in FL's undo history
+            }
+            named[p] = names[p];
+        }
+    }
+
     void Report() {
         if (!scripts) return Status(L"\u26A0 The Domino Link script is missing (see the README).", true);
         if (oldScript) return Status(L"\u26A0 The Domino Link script is too old (see the README).", true);
@@ -953,8 +1018,14 @@ struct Live : FlPlugin {
         if (!missing.empty()) {
             std::string last = PartName(lastPart), text = list(missing);
             text += missing[0] > lastPart ? "this FL project only goes up to " + last + "." : "this FL project doesn't have " + std::string(missing.size() == 1 ? "it." : "them.");
+            text += " Add a channel \"" + PartName(missing[0]) + "\" and a pattern \"Domino " + PartName(missing[0]) + "\", and put the pattern in the playlist.";
             return Status(L"\u26A0 " + Wide(text.c_str()), true);
         }
+        bool port[16] = {};                        // an empty track counts as missing when FL has nothing for its port
+        for (int p = 0; p < 256; p++) if (slots[p].channel >= 0) port[p / 16] = true;
+        for (int p = 0; p < 256; p++)
+            if (hasTrack[p] && !port[p / 16])
+                return Status(Wide(("\xE2\x9A\xA0 Domino has a track for " + PartName(p) + ", but FL has no channel for it. Add a channel \"" + PartName(p) + "\" and a pattern \"Domino " + PartName(p) + "\", and put the pattern in the playlist.").c_str()), true);
         for (int p = 0; p < 256; p++)
             if (elsewhere[p]) return Status(L"\u26A0 The notes in \"Domino " + Wide(PartName(p).c_str()) + L"\" are not on its channel.", true);
         if (recording) return Status(L"Recording: changes wait.", false, CONNECT_OK);
@@ -992,6 +1063,7 @@ struct Live : FlPlugin {
         share->alive = (LONGLONG)now;
         if (now >= nextState) ReadState(now);
         bool fresh = Fetch();
+        ReadTracks();
         if (scripts && (fresh || now >= nextTable)) ReadTable(now);
         LONG have[8] = {};                         // the notes FL plays by itself
         for (int p = 0; p < 256 && !paused && scripts && !oldScript; p++)
@@ -1000,7 +1072,7 @@ struct Live : FlPlugin {
         Follow(scripts && !oldScript && version && !paused && !tooMany && !share->failed && flPpq > 0 && lastPart >= 0);
         if (scripts && version && !paused && !tooMany && !share->failed && flPpq > 0) {
             SendChanges(now);
-            if (!recording) Write();
+            if (!recording) Write(), WriteNames();
         }
         Report();
     }

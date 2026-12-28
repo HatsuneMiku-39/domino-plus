@@ -646,7 +646,7 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         connect::Asked();
         return 0;
     }
-    if (msg == WM_INITMENUPOPUP && IsLinkSubmenu((HMENU)wp, g_linkMenu)) return 0;   // Domino would grey out what it doesn't know
+    if (msg == WM_INITMENUPOPUP && (IsLinkSubmenu((HMENU)wp, g_linkMenu) || IsLinkSubmenu((HMENU)wp, connect::g_menu))) return 0;   // Domino would grey out what it doesn't know
     if (msg == WM_COMMAND && !lp && (OnMenu(LOWORD(wp)) || OnLinkMenu(LOWORD(wp)))) return 0;
     if (msg == kUseKeyboard) {
         if (CanReopen() && g_nextKeyboard.empty()) LetGo(false);

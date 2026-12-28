@@ -24,6 +24,7 @@ static struct {
 } f;
 
 static LiveShare* g_share = nullptr;
+static LiveTracks* g_tracks = nullptr;
 static HWND g_main = nullptr;
 static volatile ULONGLONG g_input = 0;             // last click, key or command
 static volatile LONG g_inputs = 0;                 // how many of them
@@ -129,6 +130,50 @@ static bool ReadSong(void* song, dms::Song& out, bool sources = false) {
     return ok;
 }
 
+// "A1 Lead" on port A, channel 1 is "Lead": FL's channel already starts with its code.
+static std::wstring TrackName(const dms::Track& t) {
+    wchar_t w[256];
+    int n = t.name.empty() ? 0 : MultiByteToWideChar(CP_ACP, 0, t.name.data(), (int)(std::min)(t.name.size(), (size_t)255), w, 255);
+    std::wstring s;
+    for (int i = 0; i < n && w[i]; i++) if (w[i] >= 32) s += w[i];
+    auto trim = [&] {
+        size_t a = s.find_first_not_of(L" \x3000"), b = s.find_last_not_of(L" \x3000");
+        s = a == std::wstring::npos ? L"" : s.substr(a, b - a + 1);
+    };
+    trim();
+    for (const wchar_t* form : {L"%c%02d", L"%c%d"}) {
+        wchar_t code[8];
+        swprintf_s(code, form, L'A' + t.port, t.channel + 1);
+        size_t k = wcslen(code);
+        if (_wcsnicmp(s.c_str(), code, k) || (s.size() > k && s[k] != L' ')) continue;
+        s.erase(0, k);
+        trim();
+        break;
+    }
+    if (s.size() > 47) s.resize(IS_HIGH_SURROGATE(s[46]) ? 46 : 47);
+    return s;
+}
+static void ShareNames(const dms::Song& song) {
+    if (!g_tracks) return;
+    static wchar_t names[256][48];
+    BYTE there[256] = {};
+    memset(names, 0, sizeof names);
+    for (int turn = 0; turn < 3; turn++)            // of several tracks on one channel: with notes, without, a new song's "Setup"
+        for (const dms::Track& t : song.tracks) {
+            if (t.conductor || t.port < 0 || t.port > 15 || t.channel < 0 || t.channel > 15) continue;
+            there[t.port * 16 + t.channel] = 1;
+            std::wstring name = TrackName(t);
+            wchar_t(&to)[48] = names[t.port * 16 + t.channel];
+            if (!to[0] && turn == (t.notes ? 0 : name != L"Setup" ? 1 : 2)) wcscpy_s(to, name.c_str());
+        }
+    if (g_tracks->version && !memcmp(names, g_tracks->names, sizeof names) && !memcmp(there, g_tracks->there, sizeof there)) return;
+    InterlockedIncrement(&g_tracks->lock);
+    memcpy(g_tracks->names, names, sizeof names);
+    memcpy(g_tracks->there, there, sizeof there);
+    g_tracks->version++;
+    InterlockedIncrement(&g_tracks->lock);
+}
+
 static bool Check(const State& now) {
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
@@ -141,6 +186,7 @@ static bool Check(const State& now) {
     }
     g_failures = 0;
     InterlockedExchange(&g_share->failed, 0);
+    ShareNames(song);
     const char* path = *(const char**)(*f.app + f.offPath);
     if (!path) path = "";
     bool first = !g_share->version, renamed = strncmp(path, g_share->path, sizeof g_share->path - 1) != 0;
@@ -372,6 +418,10 @@ static void Start(const char* iniDir) {            // on Domino's UI thread
     HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD)kLiveBytes, name);
     LiveShare* s = m ? (LiveShare*)MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 0) : nullptr;
     if (!s) return Log("live sync off: no shared memory");
+    LiveTracksName(name, GetCurrentProcessId());
+    HANDLE names = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(LiveTracks), name);
+    g_tracks = names ? (LiveTracks*)MapViewOfFile(names, FILE_MAP_ALL_ACCESS, 0, 0, 0) : nullptr;
+    if (g_tracks) g_tracks->magic = kLiveMagic;
     s->magic = kLiveMagic;
     f.ok = true;
     g_share = s;

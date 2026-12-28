@@ -45,6 +45,16 @@ struct LiveShare {
 };
 static const size_t kLiveBytes = sizeof(LiveShare) + sizeof(LiveNote) * kLiveMaxNotes;
 
+// Which channels Domino has tracks for and their names, by port * 16 + channel, "" = no name. Its own memory, so that older halves still fit.
+struct LiveTracks {
+    LONG magic;
+    volatile LONG lock;                             // odd while Domino writes
+    volatile LONG version;                          // +1 with every change
+    BYTE there[256];
+    wchar_t names[256][48];
+};
+inline void LiveTracksName(wchar_t (&name)[64], DWORD pid) { swprintf_s(name, L"Local\\DominoLinkTracks-%lu", pid); }
+
 static void LiveName(wchar_t (&name)[64], DWORD pid) { swprintf_s(name, L"Local\\DominoLinkLive-%lu", pid); }
 // Domino's loader waits for this event and only then loads its half of live sync. Domino Link sets it when Domino connects.
 inline void LiveStartName(wchar_t (&name)[64], DWORD pid) { swprintf_s(name, L"Local\\DominoLiveConnect-%lu", pid); }

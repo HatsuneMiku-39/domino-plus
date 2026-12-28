@@ -19,8 +19,8 @@ controllers and pitch bend.
 
 1. Close FL Studio and double-click `setup\fl-studio-setup.cmd`. If Windows asks for permission,
    click **Yes**.
-2. Shortest way: in Domino, click **Domino+ → FL Studio → Launch Domino template**. It makes an FL project
-   for your song from the right template and connects. Then go on with step 4.
+2. Shortest way: in Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a size.
+   It makes an FL project for your song and connects. A larger one leaves room for more tracks later. Then go on with step 4.
 
    Or in FL, click **File → New from template → Domino** and take one of these:
 
@@ -40,7 +40,7 @@ and click **Connect Domino Live**.
 **In a project you already have:** in the mixer, add the effect **Domino Live** to any track, then click
 **Connect Domino Live** in Domino. For each Domino channel, name an FL channel `A01` (port A, channel 1),
 `A02`, … and a pattern `Domino A01`, `Domino A02`, …, and place the pattern in the playlist. The dot's menu
-says what is still missing. In FL you can add to the names (`A01 Bass`). Domino's track names don't matter.
+says what is still missing. In FL you can add to the names (`A01 Bass`).
 
 **By hand,** if the setup can't do it: copy the folder `live-sync\dist\Domino Live` into FL Studio's
 `Plugins\Fruity\Effects` folder (for example
@@ -54,6 +54,9 @@ says what is still missing. In FL you can add to the names (`A01 Bass`). Domino'
 - **Grey:** waiting for FL Studio. Open a Domino Live project there.
 - **Green:** connected.
 - **Red:** not in sync. The first line in its menu says why.
+
+**Track names:** name a track in Domino (`Bass`), and its FL channel is called `A01 Bass`. Always keep the
+`A01` in FL: live sync finds the channel by it.
 
 Until you connect, nothing of live sync runs in Domino. Domino can also be inside FL: in the mixer, click
 **Domino Live** on the track of the same name. It then connects by itself. If it asks, press

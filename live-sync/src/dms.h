@@ -3,7 +3,7 @@
 // File: "PortalSequenceData", 4 bytes unpacked size, then a zlib stream. Unpacked, it is a list of records:
 // tag (2 bytes), length (4 bytes), data; the data of tracks and events is again such a list.
 //   song    1002 ticks per quarter note, 1003 track (once per track; the first is the conductor)
-//   track   1000 port, 1001 channel, 1003 is conductor, 1012 tick shift, 1015 is heard (mute, solo),
+//   track   1000 port, 1001 channel, 1002 name, 1003 is conductor, 1012 tick shift, 1015 is heard (mute, solo),
 //           1016 gate %, 1017 transpose, 1019 measure the shift starts at, then the events:
 //           2001 note, 2015 time signature, and others that aren't needed here
 //   event   1001 tick; note: 2001 key, 2002 velocity, 2003 gate; time signature: 2001 / 2002
@@ -12,6 +12,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include <string>
 #include <algorithm>
 #include <tuple>
 #include <vector>
@@ -179,6 +180,8 @@ static inline int Int(const Rec& r) {   // 1, 2 or 4 bytes
 struct Track {                       // how the notes of a track become what is heard
     int port = 0, channel = 0, shift = 0, start = 0, gate = 100, transpose = 0;   // start: from this tick on they are shifted
     bool heard = true, conductor = false;
+    int notes = 0;                   // how many are written in it
+    std::string name;                // in the code page of Domino's Windows
 };
 struct Source { int track, event; LiveNote written; };   // where a note stands in the song, and as what
 struct Song {
@@ -225,12 +228,14 @@ inline bool Read(const std::vector<uint8_t>& d, Song& song, bool sources = false
         int number = (int)song.tracks.size();
         song.tracks.emplace_back();
         size_t first = song.notes.size();
+        std::string name;
         Reader track(r.data, r.size);
         while (track.Next(t)) {
             if (t.tag >= 2000) event++;
             switch (t.tag) {
             case 1000: port = Int(t); break;
             case 1001: channel = Int(t); break;
+            case 1002: name.assign((const char*)t.data, t.size); break;
             case 1003: conductor = Int(t); break;
             case 1012: shift = Int(t); break;
             case 1015: heard = Int(t); break;
@@ -264,6 +269,8 @@ inline bool Read(const std::vector<uint8_t>& d, Song& song, bool sources = false
         info.transpose = transpose;
         info.heard = heard != 0;
         info.conductor = conductor != 0;
+        info.notes = (int)(song.notes.size() - first);
+        info.name = name;
         if (!heard || port < 0 || port > 15 || channel < 0 || channel > 15) {
             song.notes.resize(first);
             if (sources) song.sources.resize(first);

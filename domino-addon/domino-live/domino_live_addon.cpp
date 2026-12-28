@@ -99,17 +99,6 @@ extern "C" __declspec(dllexport) bool DominoLiveStart(DWORD uiThread) {
     return live::g_share != nullptr;
 }
 
-// The last of Domino's ports A..P that has notes, 0 = A. For the choice of FL Studio's template. On Domino's UI thread; -1: not yet.
-extern "C" __declspec(dllexport) int DominoLiveTopPort() {
-    dms::Song song;
-    int top = 0;
-    if (!live::g_share || !*live::f.app) return -1;
-    void* now = *(void**)(*live::f.app + live::f.offSong);
-    if (!now || !live::ReadSong(now, song)) return -1;
-    for (auto& n : song.notes) top = max(top, (int)n.port);
-    return top;
-}
-
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(instance);
     return TRUE;
