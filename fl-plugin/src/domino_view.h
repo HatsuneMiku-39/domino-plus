@@ -26,13 +26,14 @@ struct Plugin {
     void* owner = nullptr;                         // the plugin this belongs to, and what it adds:
     bool (*sizeWindow)(Plugin*, int w, int h) = nullptr;   // asks the host for another window size
     void (*addControls)(Plugin*) = nullptr;        // a button and a status text in the bar
-    void (*addItems)(Plugin*, HMENU) = nullptr;    // first in the Domino+ menu
+    void (*addItems)(Plugin*, HMENU) = nullptr;    // first in the Domino+ menu that old Dominos get here
     void (*command)(Plugin*, int id) = nullptr;    // what they do
     LRESULT (*color)(Plugin*, HDC, HWND) = nullptr;   // their text colors
     int w = 1280, h = 760;                         // size of the plugin window, saved in the project
     HWND view = nullptr, btnMain = nullptr, status = nullptr;
     HWND extraButton = nullptr, extraButton2 = nullptr, extraStatus = nullptr;   // from addControls
     bool showExtra = false, showExtra2 = false;    // the buttons are needed now
+    bool oldDomino = false;                        // up to 1.00: its settings are in a menu here
     ULONGLONG clearAt = 0;                         // when a short message goes away again
     HFONT font = nullptr;
     HWND domino = nullptr;                         // Domino's main window while it is in the plugin window
@@ -63,7 +64,7 @@ static int TextWidth(Plugin* p, HWND c) {
     return s.cx;
 }
 
-// Window menu | Open Domino, while it isn't in here | button and texts, when there is something to say
+// Domino+ menu, only for old Dominos | the four buttons | more buttons and texts, when there is something to say
 static void LayoutBar(Plugin* p) {
     int x = 4;
     auto place = [&](HWND c, bool show, int w, bool text) {
@@ -75,13 +76,19 @@ static void LayoutBar(Plugin* p) {
         ShowWindow(c, show ? SW_SHOWNA : SW_HIDE);
     };
     int w = TextWidth(p, p->status);
-    place(GetDlgItem(p->view, ID_MENU), true, 110, false);
-    place(p->btnMain, !p->domino, 150, false);
+    place(GetDlgItem(p->view, ID_MENU), p->oldDomino, 90, false);
+    const int buttons[] = {ID_MAIN, ID_LARGER, ID_SMALLER, ID_CHOOSE};
+    for (int id : buttons) {
+        HWND b = GetDlgItem(p->view, id);
+        place(b, true, TextWidth(p, b) + 20, false);
+    }
     place(p->extraButton, p->showExtra, 124, false);
     place(p->extraButton2, p->showExtra2, 124, false);
     x += 4;
     place(p->status, w > 0, w + 2, true);
     place(p->extraStatus, p->w > x + 10, p->w - x - 10, true);
+    RECT bar = {0, 0, p->w, kBar};
+    RedrawWindow(p->view, &bar, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 static void SetStatus(Plugin* p, const wchar_t* text, bool brief = false) {
@@ -98,7 +105,7 @@ static void SetMainButton(Plugin* p, const wchar_t* text) {
     GetWindowTextW(p->btnMain, now, 64);
     if (!wcscmp(now, text)) return;
     SetWindowTextW(p->btnMain, text);
-    LayoutBar(p);                                  // it hides while Domino is in here
+    LayoutBar(p);
 }
 
 // ---------------------------------------------------------------------------- finding Domino --
@@ -240,7 +247,7 @@ static bool TakeIn(Plugin* p, HWND domino) {
     GetWindowThreadProcessId(domino, &pid);
     wchar_t saved[MAX_PATH];
     if (!SavedExe(saved) && ExeOf(pid, exe, MAX_PATH)) SaveExe(exe);
-    SetMainButton(p, L"Pop out");
+    SetMainButton(p, L"Pop Domino out");
     SetStatus(p, HasCrashGuard(pid) ? L"" : L"Save often: no backup after a crash.");
     return true;
 }
@@ -340,7 +347,16 @@ static void ChooseDomino(Plugin* p) {
     SetStatus(p, _wcsicmp(open, exe) ? L"Saved. Close the open Domino first." : L"Saved.", true);
 }
 
+static void LookForOldDomino(Plugin* p) {          // it hides its Domino+ menu while it is in a plugin
+    HWND d = p->domino ? p->domino : g_holder ? g_holder->domino : p->addItems ? RunningDomino() : nullptr;
+    bool old = d && GetPropW(d, linkmenu::kProp) && !GetPropW(d, linkmenu::kOwnProp);
+    if (old == p->oldDomino) return;
+    p->oldDomino = old;
+    LayoutBar(p);
+}
+
 static void Watch(Plugin* p) {                     // four times a second while the plugin window is open
+    LookForOldDomino(p);
     if (p->clearAt && GetTickCount64() > p->clearAt) SetStatus(p, L"");
     if (p->domino) {
         if (IsWindow(p->domino)) return;
@@ -383,20 +399,15 @@ static void Resize(Plugin* p, int step) {
     Layout(p);
 }
 
-static void ShowLinkMenu(Plugin* p) {
+static void ShowLinkMenu(Plugin* p) {              // of an old Domino
     HMENU m = CreatePopupMenu();
     linkmenu::Values v;
     HWND domino = p->domino ? p->domino : g_holder ? g_holder->domino : RunningDomino();
     if (p->addItems) p->addItems(p, m);
-    if (domino && !GetPropW(domino, linkmenu::kOwnProp)) {   // the others have all settings in their own menu bar
-        if (linkmenu::Unpack((UINT_PTR)GetPropW(domino, linkmenu::kProp), &v)) linkmenu::Append(m, v);
-        else AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"Update Domino+ for more settings");
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (domino && linkmenu::Unpack((UINT_PTR)GetPropW(domino, linkmenu::kProp), &v)) {
+        linkmenu::AppendPreroll(m, v);
+        linkmenu::AppendFlSettings(m, v);
     }
-    AppendMenuW(m, MF_STRING, ID_MAIN, p->domino ? L"Po&p Domino out" : domino ? L"&Put Domino in here" : L"O&pen Domino");
-    AppendMenuW(m, MF_STRING, ID_LARGER, L"&Larger window");
-    AppendMenuW(m, MF_STRING, ID_SMALLER, L"&Smaller window");
-    AppendMenuW(m, MF_STRING, ID_CHOOSE, L"&Choose Domino...");
     RECT r;
     GetWindowRect(GetDlgItem(p->view, ID_MENU), &r);
     HWND view = p->view;
@@ -477,8 +488,12 @@ static bool OpenView(Plugin* p, HWND parent) {
         SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof m, &m, 0);
         p->font = CreateFontIndirectW(&m.lfMessageFont);
     }
-    AddControl(p, L"BUTTON", L"Window \u25BE", ID_MENU);
+    p->oldDomino = false;
+    AddControl(p, L"BUTTON", L"Domino+ \u25BE", ID_MENU);
     p->btnMain = AddControl(p, L"BUTTON", L"Open Domino", ID_MAIN);
+    AddControl(p, L"BUTTON", L"Larger window", ID_LARGER);
+    AddControl(p, L"BUTTON", L"Smaller window", ID_SMALLER);
+    AddControl(p, L"BUTTON", L"Choose Domino...", ID_CHOOSE);
     p->status = AddControl(p, L"STATIC", L"", ID_STATUS);
     if (p->addControls) p->addControls(p);
     Layout(p);

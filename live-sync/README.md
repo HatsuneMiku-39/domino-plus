@@ -19,8 +19,8 @@ controllers and pitch bend.
 
 1. Close FL Studio and double-click `setup\fl-studio-setup.cmd`. If Windows asks for permission,
    click **Yes**.
-2. Shortest way: in Domino, click **Domino+ → Start FL Studio**. It makes an FL project for your song from
-   the right template, connects, and next time opens the same project. Then go on with step 4.
+2. Shortest way: in Domino, click **Domino+ → FL Studio → Launch Domino template**. It makes an FL project
+   for your song from the right template and connects. Then go on with step 4.
 
    Or in FL, click **File → New from template → Domino** and take one of these:
 
@@ -30,8 +30,17 @@ controllers and pitch bend.
    | Domino Live A1-B16 | 32 |
    | Domino Live A1-D16 | 64 |
 
-3. In Domino, click **Domino+ → Connect Domino Live**.
+3. In Domino, click **Domino+ → FL Studio → Connect Domino Live**.
 4. Put your instruments on the channels `A01`, `A02`, … and write in Domino.
+
+**Next time,** open your song in Domino and click **Domino+ → FL Studio → Open "your project.flp"**. It opens
+the FL project you last saved with this song, wherever it is, and connects. Or open the project in FL yourself
+and click **Connect Domino Live**.
+
+**In a project you already have:** in the mixer, add the effect **Domino Live** to any track, then click
+**Connect Domino Live** in Domino. For each Domino channel, name an FL channel `A01` (port A, channel 1),
+`A02`, … and a pattern `Domino A01`, `Domino A02`, …, and place the pattern in the playlist. The dot's menu
+says what is still missing. In FL you can add to the names (`A01 Bass`). Domino's track names don't matter.
 
 **By hand,** if the setup can't do it: copy the folder `live-sync\dist\Domino Live` into FL Studio's
 `Plugins\Fruity\Effects` folder (for example

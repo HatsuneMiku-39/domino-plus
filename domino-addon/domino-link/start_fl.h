@@ -1,8 +1,12 @@
-// "Start FL Studio" in the Domino+ menu: connects Domino Live and opens the song's own FL Studio project,
-// "Projects\<song>\<song>.flp". When there is none yet, it is made from the Domino Live template that has enough channels.
+// In the Domino+ menu, under FL Studio:
+// "Launch FL Studio" only starts it.
+// "Launch Domino template" makes a new project for the song, "Projects\<song>\<song>.flp", from the Domino Live template that
+// has enough channels, opens it and connects Domino Live.
+// "Open "song.flp"" opens the project that the song already has, and connects.
 // Where FL Studio is: from the setting on our page of the Preferences, else from what FL Studio's setup notes in the registry.
 #pragma once
 #include <tlhelp32.h>
+#include "../../live-sync/src/projects.h"
 
 namespace startfl {
 static const wchar_t kPaths[] = L"Software\\Image-Line\\Shared\\Paths";
@@ -78,13 +82,17 @@ static int MajorVersion(const std::wstring& exe) {     // 26 = FL Studio 2026; 0
 
 static void Say(const wchar_t* text) { MessageBoxW(g_main, text, L"Domino+", MB_OK | MB_ICONINFORMATION); }
 
-static std::wstring SongName(bool* saved) {            // of the title "Demo [song.dms *] - Domino"
+static std::wstring SongFile() {                       // of the title "Demo [song.dms *] - Domino"
     wchar_t title[600] = L"";
     InternalGetWindowText(g_main, title, 600);
     std::wstring t = title;
     size_t end = t.rfind(L"] - Domino"), start = end == std::wstring::npos ? end : t.rfind(L'[', end);
     t = start == std::wstring::npos ? L"" : t.substr(start + 1, end - start - 1);
     if (t.size() > 2 && t.compare(t.size() - 2, 2, L" *") == 0) t.resize(t.size() - 2);
+    return t;
+}
+static std::wstring SongName(bool* saved) {
+    std::wstring t = SongFile();
     size_t dot = t.rfind(L'.');
     if (dot != std::wstring::npos) t.resize(dot);
     while (!t.empty() && (t.back() == L' ' || t.back() == L'.')) t.pop_back();
@@ -100,10 +108,7 @@ static std::wstring Project(int topPort) {             // empty: it couldn't be 
     if (projects.empty()) return L"";
     for (int i = 1; i < 1000; i++) {
         std::wstring n = i > 1 ? name + L" " + std::to_wstring(i) : name, folder = projects + n, file = folder + L"\\" + n + L".flp";
-        if (IsFile(file)) {
-            if (saved) return file;                    // this song's project
-            continue;                                  // a song without a name gets a new one
-        }
+        if (IsFile(file)) continue;
         std::wstring from = Template(topPort);
         if (from.empty()) return L"";
         CreateDirectoryW(projects.c_str(), nullptr);
@@ -115,9 +120,40 @@ static std::wstring Project(int topPort) {             // empty: it couldn't be 
     return L"";
 }
 
+static std::vector<std::wstring> g_projects;           // of this song, as in the menu
+static const size_t kProjects = 3;                     // songs of the same name in different folders
+static void AppendProjects(HMENU m) {
+    bool saved;
+    std::wstring name = SongName(&saved);
+    g_projects.clear();
+    if (saved) {
+        g_projects = ProjectsOf(SongFile());
+        for (auto& f : DataFolders()) {                // made from the template, but never saved in FL Studio
+            std::wstring file = f + L"Projects\\" + name + L"\\" + name + L".flp";
+            bool known = !IsFile(file);
+            for (auto& p : g_projects) known = known || !_wcsicmp(p.c_str(), file.c_str());
+            if (!known) g_projects.push_back(file);
+        }
+        if (g_projects.size() > kProjects) g_projects.resize(kProjects);
+    }
+    for (size_t i = 0; i < g_projects.size(); i++) {
+        std::wstring text = L"Open \"" + g_projects[i].substr(Folder(g_projects[i]).size()) + L"\"";
+        for (size_t a = 0; (a = text.find(L'&', a)) != std::wstring::npos; a += 2) text.insert(a, L"&");
+        AppendMenuW(m, MF_STRING, linkmenu::ID_PROJECT + i, text.c_str());
+    }
+    AppendMenuW(m, MF_STRING, linkmenu::ID_START_FL, L"Launch Domino &template");
+}
+
 static std::wstring g_exe;
 static UINT_PTR g_timer = 0;
 static ULONGLONG g_since = 0;
+
+static void Run(const std::wstring& exe, const std::wstring& file) {
+    std::wstring quoted = file.empty() ? L"" : L"\"" + file + L"\"";
+    INT_PTR done = (INT_PTR)ShellExecuteW(g_main, L"open", exe.c_str(), quoted.c_str(), Folder(exe).c_str(), SW_SHOWNORMAL);
+    Log("starting FL Studio (%d)", (int)done);
+    if (done <= 32) Say(L"FL Studio couldn't be started.");
+}
 
 static VOID CALLBACK Launch(HWND, UINT, UINT_PTR, DWORD) {   // once "Domino Live.dll" can tell which channels the song has
     HMODULE m = GetModuleHandleW(L"Domino Live.dll");
@@ -129,21 +165,23 @@ static VOID CALLBACK Launch(HWND, UINT, UINT_PTR, DWORD) {   // once "Domino Liv
     if (!g_main) return;
     std::wstring file = Project(port);
     if (file.empty()) return Say(L"The FL Studio project couldn't be made.\n\nIn FL Studio, click File > New from template > Domino > Domino Live A1-A16.");
-    std::wstring quoted = L"\"" + file + L"\"";
-    INT_PTR done = (INT_PTR)ShellExecuteW(g_main, L"open", g_exe.c_str(), quoted.c_str(), Folder(g_exe).c_str(), SW_SHOWNORMAL);
-    Log("starting FL Studio (%d)", (int)done);
-    if (done <= 32) Say(L"FL Studio couldn't be started.");
+    Run(g_exe, file);
 }
 
-static void Start() {
-    if (g_timer) return;
-    std::wstring exe = Program();
-    if (exe.empty()) {
-        if (!Pick(g_main, &exe, L"FL64.exe")) return;
-        SetProgram(exe);
-    }
+static bool Chosen(std::wstring* exe) {
+    *exe = Program();
+    if (!exe->empty()) return true;
+    if (!Pick(g_main, exe, L"FL64.exe")) return false;
+    SetProgram(*exe);
+    return true;
+}
+
+static void Start(const std::wstring& project) {       // empty: a new one from the template
+    std::wstring exe;
+    if (g_timer || !Chosen(&exe)) return;
     if (Running()) {
         connect::Connect(true);
+        if (!project.empty()) return Say((L"FL Studio is already open. Open this project there:\n\n" + project).c_str());
         return Say(L"FL Studio is already open.\n\nIn FL Studio, click File > New from template > Domino > Domino Live A1-A16, or open your project.");
     }
     if (!IsFile(Folder(exe) + L"Plugins\\Fruity\\Effects\\Domino Live\\Domino Live_x64.dll")) {
@@ -151,13 +189,25 @@ static void Start() {
         if (version && version < 26) return Say(L"Domino Live needs FL Studio 2026 or newer.");
         std::wstring setup = Package() + L"setup\\fl-studio-setup.cmd";
         if (!IsFile(setup)) return Say(L"FL Studio isn't set up for Domino Live yet: run setup\\fl-studio-setup.cmd from the Domino+ download first.");
-        if (MessageBoxW(g_main, L"FL Studio isn't set up for Domino Live yet. Set it up now?\n\nWhen it is done, click Start FL Studio again.", L"Domino+", MB_YESNO | MB_ICONQUESTION) == IDYES)
+        if (MessageBoxW(g_main, L"FL Studio isn't set up for Domino Live yet. Set it up now?\n\nWhen it is done, click this again.", L"Domino+", MB_YESNO | MB_ICONQUESTION) == IDYES)
             ShellExecuteW(g_main, L"open", setup.c_str(), nullptr, Folder(setup).c_str(), SW_SHOWNORMAL);
         return;
     }
     connect::Connect(true);
+    if (!project.empty()) return Run(exe, project);
     g_exe = exe;
     g_since = GetTickCount64();
     g_timer = SetTimer(nullptr, 0, 100, Launch);
+}
+
+static bool OnMenu(UINT id) {
+    std::wstring exe;
+    if (id == linkmenu::ID_LAUNCH_FL) {
+        if (Chosen(&exe)) Run(exe, L"");
+    } else if (id == linkmenu::ID_START_FL) Start(L"");
+    else if (id >= linkmenu::ID_PROJECT && id < linkmenu::ID_PROJECT + kProjects) {
+        if (id - linkmenu::ID_PROJECT < g_projects.size()) Start(std::wstring(g_projects[id - linkmenu::ID_PROJECT]));
+    } else return false;
+    return true;
 }
 }  // namespace startfl

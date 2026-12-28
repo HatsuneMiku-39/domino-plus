@@ -57,7 +57,7 @@ Then in FL: File > New from template > Domino > Domino A1-A16 (or A1-B16).
 Give your own MIDI keyboard a port number above 17 in FL's MIDI settings. Domino's
 MIDI Controller menu takes it from FL and gives it back.
 
-FL Studio 21: in Domino, Domino+ > Recording offset, choose 50 ms.
+FL Studio 21: in Domino, Domino+ > FL Studio > Recording offset, choose 50 ms.
 For FL Studio 2026 leave it at 0.
 
 

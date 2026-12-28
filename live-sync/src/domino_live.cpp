@@ -26,6 +26,7 @@
 #include "fl_python.h"
 #include "live_share.h"
 #include "merge.h"
+#include "projects.h"
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -340,7 +341,7 @@ struct Live : FlPlugin {
             if (c) UnmapViewOfFile(c);
         }
         Detach();
-        if (canConnect && !line) return Status(L"Not connected. In Domino: Domino+ > Connect Domino Live."), false;
+        if (canConnect && !line) return Status(L"Not connected. In Domino: Domino+ > FL Studio > Connect Domino Live."), false;
         if (!line && !on) return Status(L"Live sync is off."), false;
         if (!pid) return Status(L"Waiting for Domino."), false;
         wchar_t name[64];
@@ -686,6 +687,7 @@ struct Live : FlPlugin {
                 Save save = std::move(saves[i]);
                 saves.erase(saves.begin(), saves.begin() + i + 1);
                 opened = false;
+                if (bound) NoteProject(Wide(boundPath, CP_ACP), file);
                 ReadChanges(project, save);
                 return;
             }
@@ -945,14 +947,14 @@ struct Live : FlPlugin {
             return s + (v.size() == 1 ? " has notes, but " : " have notes, but ");
         };
         if (lastPart < 0)
-            return Status(L"\u26A0 No Domino channels here. Use the Domino Live template.", true);
+            return Status(L"\u26A0 No Domino channels here. Use the Domino Live template, or name a channel A01.", true);
+        if (!noPart.empty())
+            return Status(L"\u26A0 " + Wide((list(noPart) + "there is no pattern \"Domino " + PartName(noPart[0]) + "\" in this project.").c_str()), true);
         if (!missing.empty()) {
             std::string last = PartName(lastPart), text = list(missing);
             text += missing[0] > lastPart ? "this FL project only goes up to " + last + "." : "this FL project doesn't have " + std::string(missing.size() == 1 ? "it." : "them.");
             return Status(L"\u26A0 " + Wide(text.c_str()), true);
         }
-        if (!noPart.empty())
-            return Status(L"\u26A0 " + Wide((list(noPart) + "there is no pattern \"Domino " + PartName(noPart[0]) + "\" in this project.").c_str()), true);
         for (int p = 0; p < 256; p++)
             if (elsewhere[p]) return Status(L"\u26A0 The notes in \"Domino " + Wide(PartName(p).c_str()) + L"\" are not on its channel.", true);
         if (recording) return Status(L"Recording: changes wait.", false, CONNECT_OK);

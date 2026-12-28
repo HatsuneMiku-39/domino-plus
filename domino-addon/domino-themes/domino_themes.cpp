@@ -58,8 +58,10 @@ static void UseTheme(const Theme& theme, bool normal) {
         g_icons.clear();
     }
     for (HWND w : all)
-        if (IsWindow(w) && !(GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD))
+        if (IsWindow(w) && !(GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD)) {
+            if (GetMenu(w) && (GetWindowLongPtrA(w, GWL_STYLE) & WS_CAPTION) != WS_CAPTION) DrawMenuBar(w);   // in a plugin: BarInPlugin
             RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        }
 }
 
 static bool g_running = false;                         // "Use themes" was on when Domino started

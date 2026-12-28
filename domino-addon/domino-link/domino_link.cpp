@@ -16,7 +16,7 @@
 //     ..\setup\domino-settings\DominoLink.dmc, the way File > Import Preferences does.
 //   * A "Domino+" menu with the same settings (link_menu.h).
 //   * A "MIDI Controller" menu that gives a controller to Domino, or back to FL Studio (controller.h).
-//   * "Connect Domino Live" and "Start FL Studio" in the Domino+ menu, and the dot that shows the connection (connect.h,
+//   * "FL Studio" in the Domino+ menu: start it, connect Domino Live. And the dot that shows the connection (connect.h,
 //     start_fl.h).
 //   * Buttons on that page to get, set up and check loopMIDI (loopmidi.h).
 //   * When a plugin opens Domino, it stays out of sight until it is in the plugin window (plugin_start.h).

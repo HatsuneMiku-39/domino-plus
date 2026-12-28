@@ -135,7 +135,13 @@ static bool OpenMenu(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LR
             auto d = (DRAWITEMSTRUCT*)lp;
             if (d->CtlType != ODT_MENU) return false;
             Item* i = Known(d->itemData);
-            if (i) DrawItem(d, *i);
+            if (i && i->bar) {
+                BarSurface surface(d);
+                MenuColors c;
+                ThemeColors(&c);
+                Fill(d->hDC, d->rcItem, d->itemState & (ODS_HOTLIGHT | ODS_SELECTED) ? c.barLit : c.bar);
+                BarText(d, *i, true, c);
+            } else if (i) DrawItem(d, *i);
             *done = i ? TRUE : DrawDominos(t, w, wp, *d);
             return true;
         }
@@ -145,6 +151,8 @@ static bool OpenMenu(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LR
     }
     return false;
 }
+
+static void BarInPlugin(HWND w) { if (!SizeIsOn()) CheckBar(w, !g_normal); }
 
 static bool BarRect(HWND w, RECT* r) {                 // in the window
     MENUBARINFO info = {sizeof info};

@@ -1,5 +1,5 @@
-// The settings in the "Domino+" menu in Domino's menu bar. Dominos up to 1.00 hid it inside of a plugin window: there the
-// plugin (fl-plugin, live-sync) still shows them at the top.
+// The settings in the "Domino+" menu in Domino's menu bar. Dominos up to 1.00 hide it inside of a plugin window: there the
+// plugin (fl-plugin, live-sync) shows them in a menu of its own.
 //
 // The add-on notes the settings on Domino's main window, so the plugin can read them without waiting for Domino,
 // and takes changes from the plugin as a posted message.
@@ -15,7 +15,8 @@ static const wchar_t* const kOwnProp = L"DominoPlusMenu";       // on Domino's w
 static const wchar_t* const kMessage = L"DominoLinkSetSettings";      // to Domino's window, wParam: the new settings
 static const int kPreferences = 32793;             // Domino's own command
 enum { ID_FIRST = 0x7E80, ID_PREROLL = ID_FIRST, ID_OFFSET = 0x7EA0, ID_TEMPO = 0x7EB0, ID_VALUES, ID_THIS_DOMINO,
-       ID_CONNECT, ID_DISCONNECT, ID_LIVE_SEND, ID_LIVE_DOMINO, ID_LIVE_FL, ID_START_FL, ID_LAST = 0x7EBF };
+       ID_CONNECT, ID_DISCONNECT, ID_LIVE_SEND, ID_LIVE_DOMINO, ID_LIVE_FL, ID_START_FL, ID_LAUNCH_FL,
+       ID_PROJECT, ID_LAST = 0x7EBF };
 
 struct Values {
     int amount, unit;      // pre-roll; unit 0 = 16th notes, 1 = beats
@@ -35,9 +36,9 @@ inline bool Unpack(UINT_PTR n, Values* v) {
     return (n >> 30 & 1) != 0;
 }
 
-inline void Append(HMENU m, const Values& v) {
+inline void AppendPreroll(HMENU m, const Values& v) {
     wchar_t text[64];
-    HMENU pre = CreatePopupMenu(), off = CreatePopupMenu();
+    HMENU pre = CreatePopupMenu();
     bool known = false;
     for (int i = 0; i < _countof(kPrerolls); i++) {
         bool on = v.amount == kPrerolls[i].amount && (!v.amount || v.unit == kPrerolls[i].unit);
@@ -51,7 +52,13 @@ inline void Append(HMENU m, const Values& v) {
     }
     AppendMenuW(pre, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(pre, MF_STRING, ID_VALUES, L"Other...");
-    known = false;
+    AppendMenuW(m, MF_POPUP | MF_STRING | (v.preroll ? 0 : MF_GRAYED), (UINT_PTR)pre, L"&Pre-roll");
+}
+inline void AppendFlSettings(HMENU m, const Values& v) {   // only the Domino Link script in FL Studio understands these
+    wchar_t text[64];
+    HMENU off = CreatePopupMenu();
+    bool known = false;
+    AppendMenuW(m, MF_STRING | (v.tempo ? MF_CHECKED : 0), ID_TEMPO, L"Send &tempo");
     for (int i = 0; i < _countof(kOffsets); i++) {
         AppendMenuW(off, MF_STRING, ID_OFFSET + i, kOffsets[i].text);
         if (v.offset == kOffsets[i].ms) CheckMenuRadioItem(off, i, i, i, MF_BYPOSITION), known = true;
@@ -62,9 +69,7 @@ inline void Append(HMENU m, const Values& v) {
     }
     AppendMenuW(off, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(off, MF_STRING, ID_VALUES, L"Other...");
-    AppendMenuW(m, MF_POPUP | MF_STRING | (v.preroll ? 0 : MF_GRAYED), (UINT_PTR)pre, L"&Pre-roll");
     AppendMenuW(m, MF_POPUP | MF_STRING, (UINT_PTR)off, L"Recording &offset");
-    AppendMenuW(m, MF_STRING | (v.tempo ? MF_CHECKED : 0), ID_TEMPO, L"Send &tempo to FL Studio");
 }
 
 inline bool Change(UINT id, Values* v) {           // true: the command changed a setting

@@ -154,6 +154,7 @@ static bool MenuBar(HWND w, UINT msg, LPARAM lp);      // menus.h
 static void PrepareMenu(HMENU menu);
 static bool OpenMenu(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LRESULT* done);
 static void MenuBarLine(HWND w);
+static void BarInPlugin(HWND w);
 
 static LRESULT CALLBACK ThemedProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     auto it = g_windows.find(w);
@@ -167,6 +168,7 @@ static LRESULT CALLBACK ThemedProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCALCSIZE || msg == WM_STYLECHANGED) BarInPlugin(w);
     if (g_normal) return Old(t, w, msg, wp, lp);
     if (LRESULT done = 0; OpenMenu(t, w, msg, wp, lp, &done)) return done;
     switch (msg) {

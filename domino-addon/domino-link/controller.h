@@ -586,27 +586,32 @@ static void NoteSettings() {   // for the plugins
 
 static void FillLinkMenu() {
     while (DeleteMenu(g_linkMenu, 0, MF_BYPOSITION)) {}
-    if (connect::g_share && !connect::On()) {          // connected: the entry with the dot has the rest
-        AppendMenuW(g_linkMenu, MF_STRING, linkmenu::ID_CONNECT, L"&Connect Domino Live");
-        AppendMenuW(g_linkMenu, MF_STRING, linkmenu::ID_START_FL, L"Start &FL Studio");
-        AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
+    linkmenu::AppendPreroll(g_linkMenu, LinkValues());
+    HMENU fl = CreatePopupMenu();
+    AppendMenuW(fl, MF_STRING, linkmenu::ID_LAUNCH_FL, L"&Launch FL Studio");
+    if (connect::g_share) {
+        startfl::AppendProjects(fl);
+        if (connect::On()) AppendMenuW(fl, MF_STRING, linkmenu::ID_DISCONNECT, L"Dis&connect Domino Live");
+        else AppendMenuW(fl, MF_STRING, linkmenu::ID_CONNECT, L"&Connect Domino Live");
     }
-    linkmenu::Append(g_linkMenu, LinkValues());
+    AppendMenuW(fl, MF_SEPARATOR, 0, nullptr);
+    linkmenu::AppendFlSettings(fl, LinkValues());
+    AppendMenuW(g_linkMenu, MF_POPUP | MF_STRING, (UINT_PTR)fl, L"&FL Studio");
     AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_linkMenu, MF_STRING | (IsPluginDomino() ? MF_CHECKED : 0), linkmenu::ID_THIS_DOMINO,
                 L"&Use in Domino Window plugin");
 }
 
-static bool IsLinkSubmenu(HMENU m) {
-    for (int i = GetMenuItemCount(g_linkMenu) - 1; i >= 0; i--)
-        if (GetSubMenu(g_linkMenu, i) == m) return true;
+static bool IsLinkSubmenu(HMENU m, HMENU in) {
+    for (int i = GetMenuItemCount(in) - 1; i >= 0; i--)
+        if (HMENU sub = GetSubMenu(in, i); sub && (sub == m || IsLinkSubmenu(m, sub))) return true;
     return false;
 }
 
 static bool OnLinkMenu(UINT id) {
     if (id < linkmenu::ID_FIRST || id > linkmenu::ID_LAST) return false;
     if (connect::OnMenu(id)) return true;
-    if (id == linkmenu::ID_START_FL) return startfl::Start(), true;
+    if (startfl::OnMenu(id)) return true;
     linkmenu::Values v = LinkValues();
     if (linkmenu::Change(id, &v)) SetLinkValues(v);
     else if (id == linkmenu::ID_THIS_DOMINO) SetPluginDomino(!IsPluginDomino());
@@ -635,11 +640,13 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         connect::Fill();
         return 0;
     }
+    if (msg == WM_MEASUREITEM && connect::MeasureDot((MEASUREITEMSTRUCT*)lp)) return TRUE;
+    if (msg == WM_DRAWITEM && connect::DrawDotEntry((DRAWITEMSTRUCT*)lp)) return TRUE;
     if (msg == connect::g_message) {
         connect::Asked();
         return 0;
     }
-    if (msg == WM_INITMENUPOPUP && IsLinkSubmenu((HMENU)wp)) return 0;   // Domino would grey out what it doesn't know
+    if (msg == WM_INITMENUPOPUP && IsLinkSubmenu((HMENU)wp, g_linkMenu)) return 0;   // Domino would grey out what it doesn't know
     if (msg == WM_COMMAND && !lp && (OnMenu(LOWORD(wp)) || OnLinkMenu(LOWORD(wp)))) return 0;
     if (msg == kUseKeyboard) {
         if (CanReopen() && g_nextKeyboard.empty()) LetGo(false);

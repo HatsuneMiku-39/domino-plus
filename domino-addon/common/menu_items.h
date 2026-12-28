@@ -286,3 +286,74 @@ static LRESULT LetterInMenu(wchar_t letter, HMENU menu) {   // the underlined le
     }
     return count ? MAKELRESULT(found, count == 1 ? MNC_EXECUTE : MNC_SELECT) : 0;
 }
+
+// Inside of the plugin's window Domino has no title, and then Windows draws the menu bar the old way, without the
+// messages for it. There its items are ours too: only pictures make the bar higher, and only owner-drawn ones are
+// given something to draw on, so they are both.
+static void CheckBar(HWND w, bool draw) {               // draw: this add-on draws them now
+    HMENU menu = GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD ? nullptr : GetMenu(w);
+    if (!menu) return;
+    bool inPlugin = draw && (GetWindowLongPtrA(w, GWL_STYLE) & WS_CAPTION) != WS_CAPTION;
+    int count = GetMenuItemCount(menu);
+    MENUINFO info = {sizeof info, MIM_BACKGROUND};
+    if (!inPlugin) {
+        auto it = g_open.find(menu);
+        if (it == g_open.end()) return;
+        for (int n = 0; n < count; n++) {
+            Item* i = OursAt(menu, n);
+            if (!i) continue;
+            MENUITEMINFOW set = {sizeof set, MIIM_STATE | MIIM_ID | MIIM_SUBMENU};
+            if (!GetMenuItemInfoW(menu, n, TRUE, &set)) continue;
+            set.fMask |= MIIM_FTYPE | MIIM_DATA | MIIM_STRING;
+            set.fType = i->type;
+            set.dwItemData = i->data;
+            set.dwTypeData = (LPWSTR)i->text.c_str();
+            RemoveMenu(menu, n, MF_BYPOSITION);        // Windows only measures new items again
+            InsertMenuItemW(menu, n, TRUE, &set);
+        }
+        for (Item* i : it->second) delete i;
+        g_open.erase(it);
+        SetMenuInfo(menu, &info);
+        return;
+    }
+    for (int n = 0; n < count; n++) {
+        wchar_t text[256] = L"";
+        GetMenuStringW(menu, n, text, 256, MF_BYPOSITION);
+        Item* i = OursAt(menu, n);                     // still ours when it was renamed
+        if (i && text[0]) i->text = text;
+        MENUITEMINFOW set = {sizeof set, MIIM_FTYPE | MIIM_DATA | MIIM_BITMAP};
+        if (!GetMenuItemInfoW(menu, n, TRUE, &set) || (set.fType & (MFT_OWNERDRAW | MFT_BITMAP | MFT_SEPARATOR))) continue;
+        if (!i) {
+            g_open[menu].push_back(i = new Item);
+            i->text = text;
+            i->type = set.fType;
+            i->data = set.dwItemData;
+            i->bar = true;
+        }
+        set.fType |= MFT_OWNERDRAW;
+        set.hbmpItem = HBMMENU_CALLBACK;
+        set.dwItemData = (ULONG_PTR)i;
+        SetMenuItemInfoW(menu, n, TRUE, &set);
+    }
+    static HBRUSH brush = nullptr;
+    static COLORREF color = 0;
+    MenuColors c;
+    COLORREF now = ThemeColors(&c) ? c.bar : GetSysColor(COLOR_MENUBAR);
+    MENUINFO has = {sizeof has, MIM_BACKGROUND};
+    if (brush && color == now && GetMenuInfo(menu, &has) && has.hbrBack == brush) return;
+    HBRUSH old = brush;
+    info.hbrBack = brush = CreateSolidBrush(color = now);
+    SetMenuInfo(menu, &info);
+    if (old) DeleteObject(old);
+}
+static void BarText(DRAWITEMSTRUCT* d, const Item& i, bool themed, const MenuColors& c) {   // on its background
+    RECT r = d->rcItem;
+    bool lit = (d->itemState & (ODS_HOTLIGHT | ODS_SELECTED)) != 0;
+    HGDIOBJ old = SelectObject(d->hDC, MenuFont());
+    bool grey = (d->itemState & (ODS_GRAYED | ODS_DISABLED)) != 0;
+    COLORREF dot, back = themed ? lit ? c.barLit : c.bar : RGB(255, 255, 255);
+    if (DotOf(i.data, &dot)) r = DrawDot(d->hDC, r, i.text.c_str(), dot, themed ? back : GetPixel(d->hDC, r.left + 1, (r.top + r.bottom) / 2));
+    MenuText(d->hDC, i.text.c_str(), r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (d->itemState & ODS_NOACCEL ? DT_HIDEPREFIX : 0),
+             themed ? grey ? c.barGrey : c.barText : GetSysColor(grey ? COLOR_GRAYTEXT : COLOR_MENUTEXT), back);
+    SelectObject(d->hDC, old);
+}

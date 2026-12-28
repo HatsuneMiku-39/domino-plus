@@ -7,8 +7,26 @@ static bool DotOf(ULONG_PTR data, COLORREF* c) {
     *c = (COLORREF)(data & 0xFFFFFF);
     return data >> 32 == kDotMark >> 32;
 }
-static int DotSize(int textHeight) { return max(7, textHeight * 5 / 8) | 1; }
+static int DotSize(int textHeight) { return max(5, textHeight / 2) | 1; }
 static int DotRoom(int textHeight) { return DotSize(textHeight) * 3 / 2 + 1; }   // with the gap to the text
+
+// In a window without a title bar, Windows hands over the wrong surface for lighting up an entry: the one below the
+// menu bar. This puts the window's own into "d" while it lives.
+struct BarSurface {
+    DRAWITEMSTRUCT* d;
+    HDC given, own = nullptr;
+    HWND w;
+    explicit BarSurface(DRAWITEMSTRUCT* item) : d(item), given(item->hDC), w(WindowFromDC(item->hDC)) {
+        POINT p;
+        RECT r;
+        if (w && GetDCOrgEx(given, &p) && GetWindowRect(w, &r) && (p.x != r.left || p.y != r.top)) own = GetWindowDC(w);
+        if (own) d->hDC = own;
+    }
+    ~BarSurface() {
+        d->hDC = given;
+        if (own) ReleaseDC(w, own);
+    }
+};
 
 static int DotPart(int size, int x, int y) {           // how much of this pixel it covers, 0 to 255
     int in = 0;

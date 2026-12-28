@@ -46,9 +46,7 @@ ports `1` to `16` and `SysEx` (scroll down to see them all).
 
    ![The channels in FL Studio](images/fl-channels.png)
 
-FL Studio 21 only: in Domino, click **Domino+ → Recording offset → 50 ms**.
-
-![Domino+, Recording offset, 50 ms](images/menu-recording-offset.png)
+FL Studio 21 only: in Domino, click **Domino+ → FL Studio → Recording offset → 50 ms**.
 
 ### Other music programs
 
@@ -61,9 +59,13 @@ Only FL Studio is tested.
 
 What you write in Domino appears in FL Studio by itself. The FL Studio setup above installs it.
 
-1. In Domino, click **Domino+ → Start FL Studio**. It opens a new FL project for your song.
-2. Is FL already open? Click **Domino+ → Connect Domino Live** in Domino, and in FL
-   **File → New from template → Domino → Domino Live A1-A16**.
+1. In Domino, click **Domino+ → FL Studio → Launch Domino template**. It opens a new FL project for
+   your song.
+2. Is FL already open? In FL, click **File → New from template → Domino → Domino Live A1-A16**. In
+   Domino, click **Domino+ → FL Studio → Connect Domino Live**.
+
+Next time, click **Domino+ → FL Studio → Open "your project.flp"**, or open it in FL and click
+**Connect Domino Live** again.
 
 Right of **Domino+** you now see a dot: green is connected, red is not in sync, grey is waiting for
 FL. Click it to see why, to send everything again or to disconnect.

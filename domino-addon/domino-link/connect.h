@@ -1,10 +1,12 @@
-// "Connect Domino Live" in the Domino+ menu. Live sync with FL Studio needs it, Domino Link doesn't. Until someone clicks it,
+// "Connect Domino Live" in the Domino+ menu, under FL Studio. Live sync with FL Studio needs it, Domino Link doesn't. Until someone clicks it,
 // or opens Domino inside of FL Studio's Domino Live, nothing of live sync runs: this then loads "Domino Live.dll", and
 // an entry with a dot shows up right of Domino+: grey = waiting for FL Studio, green = connected, red = not in sync.
 #pragma once
 #include "../common/bar_dot.h"
 #include "../../live-sync/src/connect_share.h"
 #include "../../live-sync/src/live_share.h"
+
+namespace startfl { static void AppendProjects(HMENU m); static bool Running(); }   // start_fl.h
 
 namespace connect {
 static ConnectShare* g_share = nullptr;                // null: this Domino has no "Domino Live.dll"
@@ -101,14 +103,64 @@ static HBITMAP DotPicture(COLORREF c) {
     return b;
 }
 
+// Inside of a plugin window Domino has no title. Windows then draws the menu bar the old way: without the picture, but with
+// a gap for it. The theme or the size add-on may draw the whole bar there, else the entry with the dot is drawn here.
+static int BarMode() {                                 // 0 = Windows, 1 = we draw the dot's entry, 2 = another add-on draws them all
+    MENUITEMINFOW i = {sizeof i, MIIM_FTYPE};
+    if ((GetWindowLongPtrA(g_main, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) return 0;
+    return GetMenuItemInfoW(GetMenu(g_main), 0, TRUE, &i) && i.fType & MFT_OWNERDRAW ? 2 : 1;
+}
+static int g_mode = 0;
+
+static HFONT BarFont() {
+    static HFONT font = [] {
+        NONCLIENTMETRICSW n = {sizeof n};
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof n, &n, 0);
+        return CreateFontIndirectW(&n.lfMenuFont);
+    }();
+    return font;
+}
+static const wchar_t* DotText();
+static bool MeasureDot(MEASUREITEMSTRUCT* m) {
+    COLORREF c;
+    if (m->CtlType != ODT_MENU || !DotOf(m->itemData, &c)) return false;
+    HDC dc = GetDC(nullptr);
+    HGDIOBJ old = SelectObject(dc, BarFont());
+    RECT r = {};
+    DrawTextW(dc, DotText(), -1, &r, DT_CALCRECT | DT_SINGLELINE);
+    SelectObject(dc, old);
+    ReleaseDC(nullptr, dc);
+    m->itemWidth = max(0, r.right + DotRoom(r.bottom) + 14 - GetSystemMetrics(SM_CXMENUCHECK));   // Windows adds that
+    m->itemHeight = max(19, GetSystemMetrics(SM_CYMENU) - 1);
+    return true;
+}
+static bool DrawDotEntry(DRAWITEMSTRUCT* d) {
+    COLORREF c;
+    if (d->CtlType != ODT_MENU || !DotOf(d->itemData, &c)) return false;
+    BarSurface surface(d);
+    bool lit = (d->itemState & (ODS_HOTLIGHT | ODS_SELECTED)) != 0, grey = (d->itemState & (ODS_GRAYED | ODS_DISABLED | ODS_INACTIVE)) != 0;
+    int back = lit ? COLOR_MENUHILIGHT : COLOR_MENUBAR;
+    HGDIOBJ old = SelectObject(d->hDC, BarFont());
+    FillRect(d->hDC, &d->rcItem, GetSysColorBrush(back));
+    RECT r = DrawDot(d->hDC, d->rcItem, DotText(), c, GetSysColor(back));
+    SetBkMode(d->hDC, TRANSPARENT);
+    SetTextColor(d->hDC, GetSysColor(lit ? COLOR_HIGHLIGHTTEXT : grey ? COLOR_3DSHADOW : COLOR_MENUTEXT));
+    DrawTextW(d->hDC, DotText(), -1, &r, DT_VCENTER | DT_SINGLELINE);
+    SelectObject(d->hDC, old);
+    ExcludeClipRect(d->hDC, d->rcItem.left, d->rcItem.top, d->rcItem.right, d->rcItem.bottom);
+    return true;
+}
+
 static bool MenuIsOpen() {
     GUITHREADINFO t = {sizeof t};
     return GetGUIThreadInfo(GetCurrentThreadId(), &t) && t.flags & GUI_INMENUMODE;
 }
 
+static const struct { COLORREF color; const wchar_t* text; } kDots[] = {
+    {RGB(140, 140, 140), L"Waiting for FL Studio"}, {RGB(38, 178, 74), L"Connected"}, {RGB(224, 52, 52), L"Not in sync"}};
+static const wchar_t* DotText() { return g_shown < 0 || g_short ? L" " : kDots[g_shown].text; }
+
 static void PutDot(int state, bool text) {             // -1 = none
-    static const struct { COLORREF color; const wchar_t* text; } kDots[] = {
-        {RGB(140, 140, 140), L"Waiting for FL Studio"}, {RGB(38, 178, 74), L"Connected"}, {RGB(224, 52, 52), L"Not in sync"}};
     static HBITMAP pictures[3] = {};
     HMENU bar = g_main ? GetMenu(g_main) : nullptr;
     if (!bar) return;
@@ -124,6 +176,7 @@ static void PutDot(int state, bool text) {             // -1 = none
         i.hSubMenu = g_menu;
         i.dwItemData = kDotMark | d.color;
         i.hbmpItem = pictures[state];
+        if (g_mode == 1) i.fMask ^= MIIM_BITMAP | MIIM_FTYPE, i.fType = MFT_OWNERDRAW;
         InsertMenuItemW(bar, GetMenuItemCount(bar), TRUE, &i);
     }
     DrawMenuBar(g_main);
@@ -136,12 +189,14 @@ static void ShowDot(int state) {                       // always right of Domino
         return;
     }
     HMENU bar = GetMenu(g_main);
+    bool again = g_mode != BarMode();                  // Domino went into a plugin window or came out of it
+    if (again) g_mode = BarMode(), g_wide[0] = g_wide[1] = g_wide[2] = 0;
     RECT before, dot;
     MENUBARINFO all = {sizeof all};
     int last = GetMenuItemCount(bar) - (g_shown >= 0 ? 2 : 1);
     bool known = GetMenuItemRect(g_main, bar, last, &before) && GetMenuBarInfo(g_main, OBJID_MENU, 0, &all);
     bool fits = !known || !g_wide[state] || before.right + g_wide[state] <= all.rcBar.right;
-    if (state != g_shown || g_short == fits) PutDot(state, fits);
+    if (again || state != g_shown || g_short == fits) PutDot(state, fits);
     if (g_short || !GetMenuItemRect(g_main, bar, last, &before) || !GetMenuItemRect(g_main, bar, last + 1, &dot)) return;
     g_wide[state] = dot.right - dot.left;
     if (dot.top > before.top + 2) PutDot(state, false);
@@ -202,6 +257,7 @@ static void Fill() {
     std::wstring text;
     LONG choices;
     State(&text, &choices);
+    if (g_waiting && startfl::Running()) text = L"Open a Domino Live project in FL Studio, or add Domino Live to a mixer track.";
     for (size_t i = 0; (i = text.find(L'&', i)) != std::wstring::npos; i += 2) text.insert(i, L"&");
     AppendMenuW(g_menu, MF_STRING | MF_GRAYED, 0, text.c_str());
     AppendMenuW(g_menu, MF_SEPARATOR, 0, nullptr);
@@ -211,7 +267,7 @@ static void Fill() {
         AppendMenuW(g_menu, MF_SEPARATOR, 0, nullptr);
     }
     if (g_newPlugin) AppendMenuW(g_menu, MF_STRING, linkmenu::ID_LIVE_SEND, choices & CONNECT_USE_SONG ? L"&Use this song" : L"&Send everything again");
-    if (g_waiting) AppendMenuW(g_menu, MF_STRING, linkmenu::ID_START_FL, L"Start &FL Studio");
+    if (g_waiting) startfl::AppendProjects(g_menu);
     AppendMenuW(g_menu, MF_STRING, linkmenu::ID_DISCONNECT, L"Dis&connect");
 }
 
