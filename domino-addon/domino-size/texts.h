@@ -63,7 +63,7 @@ struct Recording {
     std::vector<RECT> saved;
     std::map<DWORD, LOGFONTW> fonts;
     LOGFONTW font = {};
-    bool haveFont = false;
+    bool haveFont = false, pairs = false;              // pairs: DrawText wrote it
 };
 static int CALLBACK Recorded(HDC, HANDLETABLE*, const ENHMETARECORD* e, int, LPARAM lp) {
     auto& r = *(Recording*)lp;
@@ -73,7 +73,7 @@ static int CALLBACK Recorded(HDC, HANDLETABLE*, const ENHMETARECORD* e, int, LPA
         if (options & ETO_CLIPPED) IntersectRect(&all, &all, &clip);
         x += r.moved.x, y += r.moved.y;
         OffsetRect(&all, r.moved.x, r.moved.y);
-        Wrote(r.dc, x, y, (options & ETO_GLYPH_INDEX) | ETO_CLIPPED, &all, s, n, dx, r.align, r.haveFont ? &r.font : nullptr);
+        Wrote(r.dc, x, y, (options & ETO_GLYPH_INDEX) | ETO_CLIPPED, &all, s, n, dx, r.align, r.haveFont ? &r.font : nullptr, r.pairs);
     };
     switch (e->iType) {
         case EMR_SETTEXTALIGN: r.align = e->dParm[0]; break;
@@ -107,12 +107,13 @@ static int CALLBACK Recorded(HDC, HANDLETABLE*, const ENHMETARECORD* e, int, LPA
     }
     return 1;
 }
-template <class F> static void Record(HDC dc, F draw, POINT moved = {0, 0}) {
+template <class F> static void Record(HDC dc, F draw, bool pairs = false, POINT moved = {0, 0}) {
     HDC m = CreateEnhMetaFileW(nullptr, nullptr, nullptr, nullptr);
     if (!m) return;
     Recording r;
     r.dc = dc;
     r.moved = moved;
+    r.pairs = pairs;
     SelectObject(m, GetCurrentObject(dc, OBJ_FONT));
     SetTextAlign(m, r.align = GetTextAlign(dc));
     SetBkMode(m, TRANSPARENT);
@@ -126,19 +127,19 @@ template <class F> static void Record(HDC dc, F draw, POINT moved = {0, 0}) {
 }
 
 static int WINAPI MyDrawTextW(HDC dc, LPCWSTR s, int n, RECT* r, UINT format) {
-    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextW(m, s, n, &q, format); });
+    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextW(m, s, n, &q, format); }, true);
     return DrawTextW(dc, s, n, r, format);
 }
 static int WINAPI MyDrawTextA(HDC dc, LPCSTR s, int n, RECT* r, UINT format) {
-    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextA(m, s, n, &q, format); });
+    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextA(m, s, n, &q, format); }, true);
     return DrawTextA(dc, s, n, r, format);
 }
 static int WINAPI MyDrawTextExW(HDC dc, LPWSTR s, int n, RECT* r, UINT format, DRAWTEXTPARAMS* p) {
-    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextExW(m, s, n, &q, format, p); });
+    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextExW(m, s, n, &q, format, p); }, true);
     return DrawTextExW(dc, s, n, r, format, p);
 }
 static int WINAPI MyDrawTextExA(HDC dc, LPSTR s, int n, RECT* r, UINT format, DRAWTEXTPARAMS* p) {
-    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextExA(m, s, n, &q, format, p); });
+    if (!(format & (DT_CALCRECT | DT_MODIFYSTRING)) && s && r && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawTextExA(m, s, n, &q, format, p); }, true);
     return DrawTextExA(dc, s, n, r, format, p);
 }
 static LONG WINAPI MyTabbedTextOutW(HDC dc, int x, int y, LPCWSTR s, int n, int tabs, const int* at, int origin) {
@@ -156,7 +157,7 @@ static void Grey(HDC dc, DRAWSTATEPROC f, LPARAM what, WPARAM n, int x, int y, i
     if ((flags & 15) != DST_COMPLEX || !(flags & DSS_DISABLED) || !f || !Remembers(dc)) return;
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)f, &m)) return;
     if (!GetModuleFileNameA(m, name, MAX_PATH - 1) || !StrStrIA(name, "comctl32")) return;
-    for (int more = 1; more >= 0; more--) Record(dc, [&](HDC to) { f(to, what, n, w, h); }, {x + more, y + more});
+    for (int more = 1; more >= 0; more--) Record(dc, [&](HDC to) { f(to, what, n, w, h); }, true, {x + more, y + more});
 }
 static BOOL WINAPI MyDrawStateW(HDC dc, HBRUSH b, DRAWSTATEPROC f, LPARAM what, WPARAM n, int x, int y, int w, int h, UINT flags) {
     Grey(dc, f, what, n, x, y, w, h, flags);
@@ -174,11 +175,11 @@ static HRESULT WINAPI MyDrawThemeText(HTHEME t, HDC dc, int part, int state, LPC
         t_entry->push_back({n < 0 ? std::wstring(s) : std::wstring(s, wcsnlen(s, n)), *r, format, color});
         return S_OK;
     }
-    if (s && r && Remembers(dc)) Record(dc, [&](HDC m) { DrawThemeText(t, m, part, state, s, n, format, more, r); });
+    if (s && r && Remembers(dc)) Record(dc, [&](HDC m) { DrawThemeText(t, m, part, state, s, n, format, more, r); }, true);
     return DrawThemeText(t, dc, part, state, s, n, format, more, r);
 }
 static HRESULT WINAPI MyDrawThemeTextEx(HTHEME t, HDC dc, int part, int state, LPCWSTR s, int n, DWORD format, RECT* r, const DTTOPTS* o) {
-    if (s && r && !(format & DT_CALCRECT) && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawThemeText(t, m, part, state, s, n, format, 0, &q); });
+    if (s && r && !(format & DT_CALCRECT) && Remembers(dc)) Record(dc, [&](HDC m) { RECT q = *r; DrawThemeText(t, m, part, state, s, n, format, 0, &q); }, true);
     return DrawThemeTextEx(t, dc, part, state, s, n, format, r, o);
 }
 

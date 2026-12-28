@@ -23,6 +23,7 @@ struct Font {
     bool even = false;                                 // all letters are equally wide
     int times = 1;                                     // each dot of the larger one is shown this often
     std::unordered_map<int, Glyph> glyphs;
+    std::unordered_map<unsigned, int> pairs;           // see PairOf
 };
 struct Letter {
     int x, y;                                          // in the picture
@@ -217,6 +218,23 @@ static const Glyph* GlyphFor(Font* f, int code) {
     return &(f->glyphs[code] = std::move(g));
 }
 
+// DrawText moves some letters of smooth fonts closer together, like "Te". A recording doesn't tell.
+static int PairOf(Font* f, wchar_t a, wchar_t b) {
+    auto added = f->pairs.emplace((unsigned)a << 16 | b, 0);
+    if (!added.second) return added.first->second;
+    HDC dc = ScratchDC();
+    HGDIOBJ old = SelectObject(dc, f->low);
+    wchar_t both[] = {a, b};
+    auto wide = [&](const wchar_t* s, int n) {
+        RECT r = {};
+        DrawTextW(dc, s, n, &r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        return (int)r.right;
+    };
+    int is = wide(both, 2) - wide(both, 1) - wide(both + 1, 1);
+    SelectObject(dc, old);
+    return added.first->second = is;
+}
+
 // Which picture a DC draws in, and where its first dot is there.
 static void ForgetPage(void* page) { g_pages.erase(page); }
 static bool PageOf(HDC dc, void** page, POINT* at, bool* plain) {
@@ -262,7 +280,7 @@ static void Remember(Letters& all, const Letter& l) {
 }
 
 // n characters from x, y in Domino's coordinates. dx: how wide each of them is.
-static void Wrote(HDC dc, int x, int y, UINT options, const RECT* clip, const wchar_t* s, int n, const int* dx, UINT align, const LOGFONTW* font) {
+static void Wrote(HDC dc, int x, int y, UINT options, const RECT* clip, const wchar_t* s, int n, const int* dx, UINT align, const LOGFONTW* font, bool pairs = false) {
     if (n <= 0 || n > 4000 || GetGraphicsMode(dc) != GM_COMPATIBLE || GetMapMode(dc) != MM_TEXT || (options & ETO_PDY)) return;
     Lock lock;
     void* page;
@@ -291,6 +309,11 @@ static void Wrote(HDC dc, int x, int y, UINT options, const RECT* clip, const wc
         for (int& w : own) w += extra;
         dx = own.data();
     }
+    if (pairs && !f->dots && !(options & ETO_GLYPH_INDEX)) {
+        if (own.empty()) own.assign(dx, dx + n);
+        for (int i = 0; i + 1 < n; i++) own[i] += PairOf(f, s[i], s[i + 1]);
+        dx = own.data();
+    }
     for (int i = 0; i < n; i++) all += dx[i];
     if ((align & TA_CENTER) == TA_CENTER) x -= all / 2;
     else if (align & TA_RIGHT) x -= all;
@@ -303,6 +326,12 @@ static void Wrote(HDC dc, int x, int y, UINT options, const RECT* clip, const wc
     Pixel color = GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c);
     Letters& letters = LettersOf(page);
     auto glyph = [&](int i) { return GlyphFor(f, s[i] | (options & ETO_GLYPH_INDEX ? 1 << 16 : 0)); };
+    for (auto i = letters.lower_bound(Key(max(0, x), y)), end = letters.lower_bound(Key(max(0, x + all), y)); i != end;) {   // what was there before
+        const Letter& l = i->second;
+        const Shape& was = l.glyph->low;
+        bool gone = l.x + was.x >= visible.left && l.y + was.y >= visible.top && l.x + was.x + was.w <= visible.right && l.y + was.y + was.h <= visible.bottom;
+        i = gone ? letters.erase(i) : ++i;
+    }
     auto real = [](int v) { return MulDiv(v, g_percent, 100); };
     auto blank = [&](int i) { return glyph(i)->low.dots.empty(); };
     int slack = f->height * g_percent / 500;
@@ -429,6 +458,7 @@ template <class F> static bool StillThere(const Picture& p, const Letter& l, Pix
     if (most < 80) return false;
     if (!haveBack) {                                   // like "l" or "-": what is beside it
         int px = l.x + s.x - 1, py = l.y + s.y;
+        for (int k = 1; k < 4 && covered(px, py); k++) px = k & 1 ? l.x + s.x + s.w + k / 2 : l.x + s.x - 1 - k / 2;
         if (px < 0 || py < 0 || px >= p.w || py >= p.h) return false;
         back = p.bits[(size_t)py * p.w + px] & 0xFFFFFF;
     }
@@ -472,7 +502,7 @@ static void FindLetters(const Picture& p, const RECT& area) {
         else maybe.push_back(i);
     }
     if (maybe.empty()) return;
-    // Greyed-out text has a light one behind it, which is partly covered.
+    // Greyed-out text has a light one behind it, which is partly covered. In smooth fonts letters like "rt" share dots.
     int w = area.right - area.left + 40, h = area.bottom - area.top + 40, x0 = area.left - 20, y0 = area.top - 20;
     ink.assign((size_t)w * h, 0);
     for (auto& f : t_found) {
@@ -493,6 +523,25 @@ static void FindLetters(const Picture& p, const RECT& area) {
                 auto o = (dx || dy) ? all.find(Key(l.x + dx, l.y + dy)) : all.end();
                 twin = o != all.end() && o->second.glyph == l.glyph;
             }
+        if (!twin && !l.font->dots) {
+            static thread_local std::vector<const Letter*> beside;
+            int reach = l.font->height * 2;
+            beside.clear();
+            for (auto o = all.lower_bound(Key(max(0, l.x - reach), l.y)), end = all.upper_bound(Key(l.x + reach, l.y)); o != end; ++o)
+                if (&o->second != &l && o->second.font == l.font && o->second.word == l.word) beside.push_back(&o->second);
+            auto shared = [&](int x, int y) {
+                for (auto o : beside) {
+                    const Shape& s = o->glyph->low;
+                    int px = x - o->x - s.x, py = y - o->y - s.y;
+                    if (px >= 0 && py >= 0 && px < s.w && py < s.h && s.dots[(size_t)py * s.w + px]) return true;
+                }
+                return false;
+            };
+            if (StillThere(p, l, &color, shared)) {
+                behind.push_back({&l, color});
+                continue;
+            }
+        }
         if (twin && StillThere(p, l, &color, [&](int x, int y) { return x >= x0 && y >= y0 && x < x0 + w && y < y0 + h && ink[(size_t)(y - y0) * w + x - x0]; })) behind.push_back({&l, color});
         else if (!twin || (l.x > area.left + 2 && l.y > area.top + 2 && l.x + l.font->height * 2 < area.right && l.y + l.font->height + 2 < area.bottom)) all.erase(i);
     }
