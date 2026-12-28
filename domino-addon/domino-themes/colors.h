@@ -14,7 +14,7 @@ typedef DWORD Pixel;                                   // 0x00RRGGBB, as in a bi
 struct Theme {
     Pixel text, background, panel, field, panelLine, rows, rowLine, grid, barLine, ruler, rulerText, playLine, notes, selectedNote,
         selection, whiteKeys, blackKeys, menu, menuText;
-    bool colorMenus;                                   // false: menus look like Windows' own
+    bool colorMenus;                                   // false: both menu colours are the normal ones, menus look like Windows' own
     bool dark;
     Pixel grey[256];                                   // what a grey becomes
 };
@@ -81,6 +81,11 @@ static Theme NormalTheme() {
     return t;
 }
 
+static void CheckMenus(Theme& t) {                     // after a change of its menu colours
+    Theme n = NormalTheme();
+    t.colorMenus = t.menu != n.menu || t.menuText != n.menuText;
+}
+
 static void Greys(Theme& t, Pixel white) {             // white: what Domino's white becomes
     for (int y = 0; y < 256; y++)
         t.grey[y] = y >= (int)kPanelGrey ? Mix(t.panel, white, y - kPanelGrey, 255 - kPanelGrey) : Mix(t.text, t.panel, y, kPanelGrey);
@@ -107,7 +112,7 @@ static bool ReadTheme(const char* file, Theme* theme) {   // only Text and Backg
     read("SelectedNote", &t.selectedNote, 0xFFA940);
     read("Menu", &t.menu, t.panel);
     read("MenuText", &t.menuText, t.text);
-    t.colorMenus = GetPrivateProfileIntA("Theme", "ColorMenus", 1, file) != 0;
+    CheckMenus(t);
     t.dark = Brightness(t.background) < Brightness(t.text);
     Greys(t, t.background);
     *theme = t;
