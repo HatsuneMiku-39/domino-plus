@@ -249,6 +249,15 @@ static LRESULT Told(Window* known, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return done;
         }
+        case WM_NCPAINT: {                             // an open list draws its border itself
+            char cls[32] = "";
+            if (IsPart(w) || !GetClassNameA(w, cls, sizeof cls) || _stricmp(cls, "ComboLBox")) break;
+            t_asWindows = w;
+            LRESULT done = Pass(win, w, msg, wp, lp);
+            t_asWindows = nullptr;
+            DrawBars(w);
+            return done;
+        }
         case WM_NCCALCSIZE: {
             if (!IsPart(w)) break;
             auto r = (RECT*)lp;

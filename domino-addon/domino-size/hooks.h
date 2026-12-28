@@ -548,7 +548,7 @@ static const struct { const char* name; void* ours; } kHooks[] = {
     MINE(DefWindowProcA), MINE(DefWindowProcW), MINE(CallWindowProcA), MINE(CallWindowProcW), MINE(SetWindowLongPtrA), MINE(SetWindowLongPtrW),
     MINE(GetWindowLongPtrA), MINE(GetWindowLongPtrW), MINE(CreateDialogIndirectParamA), MINE(CreateDialogIndirectParamW), MINE(CreateWindowExA),
     MINE(ExtTextOutA), MINE(ExtTextOutW), MINE(TextOutA), MINE(TextOutW), MINE(DrawTextA), MINE(DrawTextW), MINE(DrawTextExA), MINE(DrawTextExW), MINE(TabbedTextOutA),
-    MINE(TabbedTextOutW), MINE(DrawThemeText), MINE(DrawThemeTextEx), MINE(BitBlt), MINE(EndBufferedPaint),
+    MINE(TabbedTextOutW), MINE(DrawThemeText), MINE(DrawThemeTextEx), MINE(DrawStateW), MINE(BitBlt), MINE(EndBufferedPaint),
     MINE(CreateWindowExW), MINE(BeginBufferedAnimation), MINE(GetProcAddress)};
 
 static FARPROC WINAPI MyGetProcAddress(HMODULE m, LPCSTR name) {

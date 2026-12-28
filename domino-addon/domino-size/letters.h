@@ -11,7 +11,7 @@ struct Shape {                                         // how much of each dot a
 };
 struct Glyph {
     Shape low, high;
-    int width = 0;                                     // of the larger one, to the next letter
+    int width = 0, lowWidth = 0;                       // of the larger one, and of Domino's, to the next letter
 };
 struct Font {
     LOGFONTW is;
@@ -20,12 +20,13 @@ struct Font {
     int base, highBase, height;                        // from the top to the line the letters stand on
     int tall = 0, highTall = 0;                        // a zero, above that line
     bool dots = false;                                 // letters of whole dots
+    bool even = false;                                 // all letters are equally wide
     int times = 1;                                     // each dot of the larger one is shown this often
     std::unordered_map<int, Glyph> glyphs;
 };
 struct Letter {
     int x, y;                                          // in the picture
-    int word, after;                                   // where its word starts, and how far it is from there on the screen
+    int word, after;                                   // where its text starts, and how far it is from there on the screen
     const Font* font;
     const Glyph* glyph;
     RECT clip;
@@ -76,7 +77,7 @@ static Shape DrawShape(HFONT font, int code, int width, int height) {
 }
 
 static const wchar_t kSample[] = L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-struct Size { int height, base, width; bool scalable; };
+struct Size { int height, base, width; bool scalable, even; };
 static Size SizeOf(HFONT font) {
     HDC dc = ScratchDC();
     HGDIOBJ old = SelectObject(dc, font);
@@ -85,12 +86,24 @@ static Size SizeOf(HFONT font) {
     GetTextMetricsW(dc, &m);
     GetTextExtentPoint32W(dc, kSample, _countof(kSample) - 1, &s);
     SelectObject(dc, old);
-    return {m.tmHeight, m.tmAscent, s.cx, (m.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)) != 0};
+    return {m.tmHeight, m.tmAscent, s.cx, (m.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)) != 0, !(m.tmPitchAndFamily & TMPF_FIXED_PITCH)};   // that flag means the opposite
 }
 static bool WholeDots(HFONT font) {                    // no smooth edges
     for (wchar_t c : {L'a', L'e', L'S', L'8'})
         for (Pixel p : DrawShape(font, c, 60, 60).dots) if (p && p != 0xFFFFFF) return false;
     return true;
+}
+
+static int InkOf(HFONT font) {
+    int n = 0;
+    for (wchar_t c = L'0'; c <= L'9'; c++)
+        for (Pixel p : DrawShape(font, c, 60, 60).dots) n += p != 0;
+    return n;
+}
+// How a full stop looks: flat ones in the larger size stand out.
+static POINT StopOf(HFONT font) {
+    Shape s = DrawShape(font, L'.', 60, 60);
+    return {max(1, s.w), max(1, s.h)};
 }
 
 // The best font of whole dots for the larger letters. Many old fonts have some sizes that were drawn dot by dot; Windows
@@ -101,8 +114,12 @@ static HFONT PixelFont(const LOGFONTW& is, const Size& low, int* times) {
         return CreateFontIndirectW(&is);
     }
     LOGFONTW lf = is;
-    lf.lfQuality = CLEARTYPE_QUALITY;
     HFONT f = CreateFontIndirectW(&lf), best = nullptr;
+    POINT stop = StopOf(f);
+    int ink = InkOf(f);
+    DeleteObject(f);
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    f = CreateFontIndirectW(&lf);
     int least = 160, want = low.height * g_percent;    // in 1/10 %: another size would look wrong
     BYTE quality = !low.scalable ? PROOF_QUALITY : WholeDots(f) ? CLEARTYPE_QUALITY : NONANTIALIASED_QUALITY;   // PROOF: isn't stretched
     DeleteObject(f);
@@ -116,6 +133,9 @@ static HFONT PixelFont(const LOGFONTW& is, const Size& low, int* times) {
                 f = CreateFontIndirectW(&lf);
                 Size s = SizeOf(f);
                 int wide = MulDiv(s.width * k, 100000, low.width * g_percent), off = abs(MulDiv(s.height * k, 100000, want) - 1000) + (wide < 1000 ? (1000 - wide) / 2 : wide - 1000) + (k - 1) * 10;
+                POINT now = StopOf(f);
+                off += min(60L, 60 * abs(now.x * stop.y - now.y * stop.x) / (stop.x * now.y));
+                if (quality == CLEARTYPE_QUALITY && is.lfWeight >= FW_SEMIBOLD) off += max(0, 300 - MulDiv(InkOf(f) * k * k, 3000000, ink * g_percent * g_percent));   // bold stays bold
                 if (off < least && wide <= 1045 && WholeDots(f)) {
                     if (best) DeleteObject(best);
                     best = f, least = off, *times = k;
@@ -136,6 +156,7 @@ static Font* FontFor(const LOGFONTW& is, bool plain) {
     Size s = SizeOf(low);
     f->base = s.base;
     f->height = s.height;
+    f->even = s.even;
     g_tallest = max(g_tallest, f->height + 2);
     f->dots = plain || WholeDots(low);
     if (f->dots) f->high = PixelFont(lf, s, &f->times);
@@ -192,6 +213,7 @@ static const Glyph* GlyphFor(Font* f, int code) {
     g.low = DrawShape(f->low, code, low.cx, low.cy);
     g.high = Larger(DrawShape(f->high, code, high.cx, high.cy), f->times);
     g.width = high.cx * f->times;
+    g.lowWidth = low.cx;
     return &(f->glyphs[code] = std::move(g));
 }
 
@@ -281,19 +303,49 @@ static void Wrote(HDC dc, int x, int y, UINT options, const RECT* clip, const wc
     Pixel color = GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c);
     Letters& letters = LettersOf(page);
     auto glyph = [&](int i) { return GlyphFor(f, s[i] | (options & ETO_GLYPH_INDEX ? 1 << 16 : 0)); };
-    for (int i = 0; i < n;) {                          // word by word: the larger letters share the room of the small ones
-        int end = i, room = 0, width = 0, after = 0, word = x;
-        while (end < n && !glyph(end)->low.dots.empty() && dx[end] <= 3 * f->height) room += dx[end], width += glyph(end)->width, end++;
-        room = MulDiv(room, g_percent, 100);
-        if (f->dots) room = max(room, min(width, room + f->height * g_percent / 500));   // better a little wider than touching letters
-        for (; i < end; i++) {
-            const Glyph* g = glyph(i);
-            Letter l = {x, y, word, width ? MulDiv(after, room, width) : 0, f, g, visible, color};
+    auto real = [](int v) { return MulDiv(v, g_percent, 100); };
+    auto blank = [&](int i) { return glyph(i)->low.dots.empty(); };
+    int slack = f->height * g_percent / 500;
+    for (int i = 0; i < n;) {                          // up to a wide gap: the larger letters share the room of the small ones
+        int end = i, low = 0, width = 0, gaps = 0, word = x;
+        std::vector<int> wide;
+        for (; end < n && dx[end] <= 3 * f->height; end++) {
+            const Glyph* g = glyph(end);
+            int w = max(0, g->width + real(dx[end] - g->lowWidth));
+            wide.push_back(w);
+            low += dx[end], width += w;
+            if (blank(end)) gaps += w;
+        }
+        int room = real(low), before = 0;
+        if (f->dots && width > room) {                 // a little wider is better than touching letters, but not beyond the window
+            int more = min(width - room, slack), left = 0;
+            RECT edge = {-100000, 0, 100000, 0};
+            if (Loan* loan = LoanOf(dc); loan && loan->what != kFrame) {
+                edge.left = Inside(loan->window).left - Origin(loan->root).x + kMargin;
+                edge.right = edge.left + loan->w;
+            }
+            if ((options & ETO_CLIPPED) && clip) {
+                RECT c2 = *clip;
+                LPtoDP(dc, (POINT*)&c2, 2);
+                edge.left = max(edge.left, c2.left + at.x), edge.right = min(edge.right, c2.right + at.x);
+            }
+            int after = real(edge.right - x) - room;
+            if (after >= 0 && after < more) left = min(more - after, max(0, real(x - edge.left))), more = after + left;
+            room += more, before = -left;
+        }
+        // In normal text the gaps between the words give or take a part first. Columns of equally wide letters stay as they are.
+        int give = f->even || !gaps ? 0 : max(-gaps / 4, min(gaps / 4, room - width)), gone = 0, at0 = 0, lowAt = 0;
+        for (int k = i; k < end; k++) {
+            const Glyph* g = glyph(k);
+            int after = before + (width + give > 0 ? MulDiv(at0, room, width + give) : 0), ideal = real(lowAt), most = real(2);
+            after = max(ideal - most, min(ideal + most, after));   // Show only looks a few dots further
+            Letter l = {x, y, word, after, f, g, visible, color};
             RECT r = {x + g->low.x, y + g->low.y, x + g->low.x + g->low.w, y + g->low.y + g->low.h}, seen;
             if (IntersectRect(&seen, &r, &visible)) Remember(letters, l);
-            x += dx[i];
-            after += g->width;
+            x += dx[k], lowAt += dx[k], at0 += wide[k - i];
+            if (give && blank(k)) at0 -= MulDiv(gone, give, gaps), gone += wide[k - i], at0 += MulDiv(gone, give, gaps);
         }
+        i = end;
         if (i < n) x += dx[i++];
     }
 }
@@ -352,9 +404,10 @@ static Pixel Cover(Pixel under, Pixel color, Pixel part) {
     }
     return o;
 }
-static bool StillThere(const Picture& p, const Letter& l, Pixel* color) {
+// covered: whether another letter is on a dot of the picture.
+template <class F> static bool StillThere(const Picture& p, const Letter& l, Pixel* color, F covered) {
     const Shape& s = l.glyph->low;
-    int seen = 0, right = 0, open = 0, most = 0;
+    int seen = 0, right = 0, open = 0, most = 0, hidden = 0;
     Pixel ink = 0, inkPart = 0, back = 0;
     bool haveBack = false;
     auto each = [&](auto what) {
@@ -362,7 +415,10 @@ static bool StillThere(const Picture& p, const Letter& l, Pixel* color) {
         int y0 = max(0L, max(0L, l.clip.top) - l.y - s.y), y1 = min((LONG)s.h, min((LONG)p.h, l.clip.bottom) - l.y - s.y);
         for (int y = y0; y < y1; y++) {
             const Pixel *now = p.bits + (ptrdiff_t)(l.y + s.y + y) * p.w + l.x + s.x, *part = &s.dots[(size_t)y * s.w];
-            for (int x = x0; x < x1; x++) what(now[x] & 0xFFFFFF, part[x]);
+            for (int x = x0; x < x1; x++) {
+                if (covered(l.x + s.x + x, l.y + s.y + y)) hidden += part[x] != 0;
+                else what(now[x] & 0xFFFFFF, part[x]);
+            }
         }
     };
     each([&](Pixel now, Pixel part) {
@@ -390,6 +446,7 @@ static bool StillThere(const Picture& p, const Letter& l, Pixel* color) {
         else open += now == ink;
     });
     *color = ink;
+    if (hidden / 2 > seen * 3) return false;           // counted twice. Too little to see
     return !Near(ink, back, 12) && (most == 255 ? right == seen : right * 20 >= seen * 19) && open * 4 <= seen + 4;
 }
 
@@ -398,20 +455,48 @@ static thread_local std::vector<Found> t_found;
 
 // The letters in an area of a picture. The ones that are gone are forgotten.
 static void FindLetters(const Picture& p, const RECT& area) {
+    static thread_local std::vector<char> ink;
+    static thread_local std::vector<Letters::iterator> maybe;
     t_found.clear();
+    maybe.clear();
     auto it = g_pages.find(p.memory);
     if (it == g_pages.end()) return;
     Letters& all = it->second.letters;
-    for (auto i = From(all, area.top), end = To(all, area.bottom); i != end;) {
+    for (auto i = From(all, area.top), end = To(all, area.bottom); i != end; ++i) {
         const Letter& l = i->second;
         int side = l.font->height / 2;                 // the larger one can be a little wider
         RECT r = {l.x + l.glyph->low.x - side, l.y + l.glyph->low.y - 2, l.x + l.glyph->low.x + l.glyph->low.w + side, l.y + l.glyph->low.y + l.glyph->low.h + 2}, both;
         Pixel color;
-        if (!IntersectRect(&both, &r, &area)) { ++i; continue; }
-        if (!StillThere(p, l, &color)) { i = all.erase(i); continue; }
-        t_found.push_back({&l, color});
-        ++i;
+        if (!IntersectRect(&both, &r, &area)) continue;
+        if (StillThere(p, l, &color, [](int, int) { return false; })) t_found.push_back({&l, color});
+        else maybe.push_back(i);
     }
+    if (maybe.empty()) return;
+    // Greyed-out text has a light one behind it, which is partly covered.
+    int w = area.right - area.left + 40, h = area.bottom - area.top + 40, x0 = area.left - 20, y0 = area.top - 20;
+    ink.assign((size_t)w * h, 0);
+    for (auto& f : t_found) {
+        const Shape& s = f.l->glyph->low;
+        for (int y = 0; y < s.h; y++)
+            for (int x = 0; x < s.w; x++) {
+                int px = f.l->x + s.x + x - x0, py = f.l->y + s.y + y - y0;
+                if (s.dots[(size_t)y * s.w + x] && px >= 0 && py >= 0 && px < w && py < h) ink[(size_t)py * w + px] = 1;
+            }
+    }
+    std::vector<Found> behind;
+    for (auto i : maybe) {
+        const Letter& l = i->second;
+        Pixel color;
+        bool twin = false;                             // is there one it can be behind?
+        for (int dy = -1; dy <= 1 && !twin; dy++)
+            for (int dx = -1; dx <= 1 && !twin; dx++) {
+                auto o = (dx || dy) ? all.find(Key(l.x + dx, l.y + dy)) : all.end();
+                twin = o != all.end() && o->second.glyph == l.glyph;
+            }
+        if (twin && StillThere(p, l, &color, [&](int x, int y) { return x >= x0 && y >= y0 && x < x0 + w && y < y0 + h && ink[(size_t)(y - y0) * w + x - x0]; })) behind.push_back({&l, color});
+        else if (!twin || (l.x > area.left + 2 && l.y > area.top + 2 && l.x + l.font->height * 2 < area.right && l.y + l.font->height + 2 < area.bottom)) all.erase(i);
+    }
+    t_found.insert(t_found.begin(), behind.begin(), behind.end());   // drawn first
 }
 
 // Takes them out of a copy of the picture: each dot gets the colour beside the letter.

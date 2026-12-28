@@ -58,7 +58,7 @@ struct SmallText { EMR emr; LONG x, y; DWORD count, options, mode; FLOAT sx, sy;
 struct Recording {
     HDC dc;
     UINT align = 0;
-    POINT at = {0, 0};
+    POINT at = {0, 0}, moved = {0, 0};
     RECT clip = {-30000, -30000, 30000, 30000};
     std::vector<RECT> saved;
     std::map<DWORD, LOGFONTW> fonts;
@@ -71,6 +71,8 @@ static int CALLBACK Recorded(HDC, HANDLETABLE*, const ENHMETARECORD* e, int, LPA
         if (r.align & TA_UPDATECP) x = r.at.x, y = r.at.y;
         RECT all = r.clip;
         if (options & ETO_CLIPPED) IntersectRect(&all, &all, &clip);
+        x += r.moved.x, y += r.moved.y;
+        OffsetRect(&all, r.moved.x, r.moved.y);
         Wrote(r.dc, x, y, (options & ETO_GLYPH_INDEX) | ETO_CLIPPED, &all, s, n, dx, r.align, r.haveFont ? &r.font : nullptr);
     };
     switch (e->iType) {
@@ -105,11 +107,12 @@ static int CALLBACK Recorded(HDC, HANDLETABLE*, const ENHMETARECORD* e, int, LPA
     }
     return 1;
 }
-template <class F> static void Record(HDC dc, F draw) {
+template <class F> static void Record(HDC dc, F draw, POINT moved = {0, 0}) {
     HDC m = CreateEnhMetaFileW(nullptr, nullptr, nullptr, nullptr);
     if (!m) return;
     Recording r;
     r.dc = dc;
+    r.moved = moved;
     SelectObject(m, GetCurrentObject(dc, OBJ_FONT));
     SetTextAlign(m, r.align = GetTextAlign(dc));
     SetBkMode(m, TRANSPARENT);
@@ -146,6 +149,20 @@ static LONG WINAPI MyTabbedTextOutA(HDC dc, int x, int y, LPCSTR s, int n, int t
     if (s && Remembers(dc)) Record(dc, [&](HDC m) { TabbedTextOutA(m, x, y, s, n, tabs, at, origin); });
     return TabbedTextOutA(dc, x, y, s, n, tabs, at, origin);
 }
+// Greyed-out text of a control: Windows has it drawn by the control and shows that twice, first a light one a dot further.
+static void Grey(HDC dc, DRAWSTATEPROC f, LPARAM what, WPARAM n, int x, int y, int w, int h, UINT flags) {
+    HMODULE m;
+    char name[MAX_PATH] = "";
+    if ((flags & 15) != DST_COMPLEX || !(flags & DSS_DISABLED) || !f || !Remembers(dc)) return;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)f, &m)) return;
+    if (!GetModuleFileNameA(m, name, MAX_PATH - 1) || !StrStrIA(name, "comctl32")) return;
+    for (int more = 1; more >= 0; more--) Record(dc, [&](HDC to) { f(to, what, n, w, h); }, {x + more, y + more});
+}
+static BOOL WINAPI MyDrawStateW(HDC dc, HBRUSH b, DRAWSTATEPROC f, LPARAM what, WPARAM n, int x, int y, int w, int h, UINT flags) {
+    Grey(dc, f, what, n, x, y, w, h, flags);
+    return DrawStateW(dc, b, f, what, n, x, y, w, h, flags);
+}
+
 // The entries of an open menu: menus.h writes their text itself, in the larger size.
 struct EntryLine { std::wstring text; RECT r; UINT format; COLORREF color; };
 static thread_local std::vector<EntryLine>* t_entry = nullptr;

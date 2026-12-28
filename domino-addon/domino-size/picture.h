@@ -46,7 +46,8 @@ static Window* Find(HWND w) {
     auto it = g_all.find(w);
     return it == g_all.end() ? nullptr : it->second;
 }
-static bool Larger(HWND w) { return Find(w) != nullptr; }
+static thread_local HWND t_asWindows = nullptr;        // for now this one gets everything in Windows' size
+static bool Larger(HWND w) { return w != t_asWindows && Find(w) != nullptr; }
 
 static bool MakePicture(Picture* p, int w, int h) {
     p->memory = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, (DWORD)(w * h * 4), nullptr);
