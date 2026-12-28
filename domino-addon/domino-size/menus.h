@@ -57,7 +57,8 @@ static LRESULT DrawDominos(const Window& win, HWND w, WPARAM wp, LPARAM lp) {
 }
 
 // Inside of the plugin's window Domino has no title, and then Windows draws the menu bar the old way, without the
-// messages for it. There its items are ours too.
+// messages for it. There its items are ours too: only pictures make the bar higher, and only owner-drawn ones are
+// given something to draw on, so they are both.
 static void CheckBar(HWND w) {
     HMENU menu = IsPart(w) || (GetWindowLongPtrA(w, GWL_STYLE) & WS_CHILD) ? nullptr : GetMenu(w);
     if (!menu) return;
@@ -87,19 +88,19 @@ static void CheckBar(HWND w) {
     for (int n = 0; n < count; n++) {
         wchar_t text[256] = L"";
         GetMenuStringW(menu, n, text, 256, MF_BYPOSITION);
-        if (Item* i = OursAt(menu, n)) {
-            if (text[0]) i->text = text;
-            continue;
-        }
-        MENUITEMINFOW set = {sizeof set, MIIM_FTYPE | MIIM_DATA};
+        Item* i = OursAt(menu, n);                     // still ours when it was renamed
+        if (i && text[0]) i->text = text;
+        MENUITEMINFOW set = {sizeof set, MIIM_FTYPE | MIIM_DATA | MIIM_BITMAP};
         if (!GetMenuItemInfoW(menu, n, TRUE, &set) || (set.fType & (MFT_OWNERDRAW | MFT_BITMAP | MFT_SEPARATOR))) continue;
-        auto i = new Item;
-        i->text = text;
-        i->type = set.fType;
-        i->data = set.dwItemData;
-        i->bar = true;
-        g_open[menu].push_back(i);
+        if (!i) {
+            g_open[menu].push_back(i = new Item);
+            i->text = text;
+            i->type = set.fType;
+            i->data = set.dwItemData;
+            i->bar = true;
+        }
         set.fType |= MFT_OWNERDRAW;
+        set.hbmpItem = HBMMENU_CALLBACK;
         set.dwItemData = (ULONG_PTR)i;
         SetMenuItemInfoW(menu, n, TRUE, &set);
     }
