@@ -1,6 +1,6 @@
 // Domino Live add-on for Domino 1.45 (x64): "addons\Domino Live.dll", Domino's half of live sync with FL Studio.
 //
-// The loader (version.dll) loads it only when the Domino Live plugin in FL Studio asks for it, and calls DominoLiveStart.
+// The loader (version.dll) loads it only when Domino Live gets connected (domino-link/connect.h), and calls DominoLiveStart.
 // Until then none of this runs. After that it still does nothing while no plugin with live sync on is there.
 // It needs "Domino Link.dll" beside it, which knows Domino's playback and sends the tempo and the messages to FL.
 // live_export.h: notes and playback to FL. live_import.h: notes changed in FL.
@@ -97,6 +97,17 @@ extern "C" __declspec(dllexport) bool DominoLiveStart(DWORD uiThread) {
     UnhookWindowsHookEx(h);
     Log("Domino Live add-on " DOMINO_PLUS_VERSION " %s", live::g_share ? "started" : "has no live sync here");
     return live::g_share != nullptr;
+}
+
+// The last of Domino's ports A..P that has notes, 0 = A. For the choice of FL Studio's template. On Domino's UI thread; -1: not yet.
+extern "C" __declspec(dllexport) int DominoLiveTopPort() {
+    dms::Song song;
+    int top = 0;
+    if (!live::g_share || !*live::f.app) return -1;
+    void* now = *(void**)(*live::f.app + live::f.offSong);
+    if (!now || !live::ReadSong(now, song)) return -1;
+    for (auto& n : song.notes) top = max(top, (int)n.port);
+    return top;
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {

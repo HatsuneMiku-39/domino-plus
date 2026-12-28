@@ -19,7 +19,10 @@ controllers and pitch bend.
 
 1. Close FL Studio and double-click `setup\fl-studio-setup.cmd`. If Windows asks for permission,
    click **Yes**.
-2. In FL, click **File → New from template → Domino** and take one of these:
+2. Shortest way: in Domino, click **Domino+ → Start FL Studio**. It makes an FL project for your song from
+   the right template, connects, and next time opens the same project. Then go on with step 4.
+
+   Or in FL, click **File → New from template → Domino** and take one of these:
 
    | Template | Channels |
    | --- | --- |
@@ -27,8 +30,7 @@ controllers and pitch bend.
    | Domino Live A1-B16 | 32 |
    | Domino Live A1-D16 | 64 |
 
-3. In the mixer, click **Domino Live** on the track of the same name. Live sync is on. If it
-   asks, press **Open Domino** and pick `domino\Domino.exe`.
+3. In Domino, click **Domino+ → Connect Domino Live**.
 4. Put your instruments on the channels `A01`, `A02`, … and write in Domino.
 
 **By hand,** if the setup can't do it: copy the folder `live-sync\dist\Domino Live` into FL Studio's
@@ -37,10 +39,16 @@ controllers and pitch bend.
 `live-sync\fl-studio-templates` into
 `Documents\Image-Line\FL Studio\Projects\Templates\Domino`. Restart FL Studio.
 
-**On and off:** live sync is on when you open Domino Live. **Live sync** in its **Domino+**
-menu is the switch, and the project remembers it. Without Domino Live, Domino runs as always.
+**The dot** right of **Domino+** in Domino shows the connection. Click it to see what is going on, for
+**Send everything again** and **Disconnect**.
 
-![The Domino+ menu](../images/domino-plus-menu.png)
+- **Grey:** waiting for FL Studio. Open a Domino Live project there.
+- **Green:** connected.
+- **Red:** not in sync. The first line in its menu says why.
+
+Until you connect, nothing of live sync runs in Domino. Domino can also be inside FL: in the mixer, click
+**Domino Live** on the track of the same name. It then connects by itself. If it asks, press
+**Open Domino** and pick `domino\Domino.exe`.
 
 ## Good to know
 
@@ -52,7 +60,7 @@ menu is the switch, and the project remembers it. Without Domino Live, Domino ru
   selected for you. Notes in it that are on the catcher or another Domino channel count as A03 too
   and are moved there.
 - **⚠ A03 was changed in FL and in Domino:** the same notes were changed in both. Choose
-  **Use Domino's** or **Use FL's**.
+  **Use Domino's** or **Use FL's** at the red dot.
 - **⚠ The notes in "Domino A03" are not on its channel:** they are on a channel of your own. Draw
   them on channel A03.
 - **⚠ Domino has no track for A05:** add a track with that channel in Domino.
@@ -62,14 +70,13 @@ menu is the switch, and the project remembers it. Without Domino Live, Domino ru
   Click **MIDI Controller** in Domino's menu bar and pick your controller:
   FL lets go and Domino gets it. *None* gives it back, and so does closing Domino.
 - **Mute and solo** in Domino count: muted tracks are empty in FL.
-- **A new project stays empty** when Domino still has a song open, until you press **Use this
-  song**. With File → New in Domino you start an empty song instead.
+- **Several Dominos:** only one is connected, the one where you clicked **Connect Domino Live** last.
+- **Domino inside a new FL project:** the project stays empty when Domino still has a song open, until you
+  click **Use this song** at the red dot. With File → New in Domino you start an empty song instead.
 - **Save both:** the FL project and the Domino song. If Domino opens an older version of the song,
   FL gets that one.
 - **Another song:** a project remembers its Domino song. If Domino has a different one open,
-  nothing is changed until you press **Use this song**.
-- The **Domino+** menu at the top has all settings. **Live sync** turns it off and on,
-  **Send everything again** writes all parts again.
+  nothing is changed until you click **Use this song** at the red dot.
 - Keep the names of the channels, mixer tracks and "Domino …" patterns: they are how the
   plugin finds them. Everything else in the project is yours; the plugin never touches it.
 

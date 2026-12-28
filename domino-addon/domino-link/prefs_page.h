@@ -6,7 +6,7 @@
 // title and shows its own; when another one is chosen, it puts them back first and lets Domino go on.
 #pragma once
 
-enum { ID_AMOUNT = 0x7D42, ID_SPIN, ID_UNIT, ID_TEMPO, ID_PLUGIN = 0x7D47, ID_OFFSET = 0x7D49, ID_OFFSET_SPIN, ID_LOOP_GET, ID_LOOP_SETUP, ID_LOOP_CHECK, ID_LOOP_UNDO, ID_LOOP_TITLE, ID_KEYBOARD, ID_THEME, ID_SIZE, ID_VERSION };
+enum { ID_AMOUNT = 0x7D42, ID_SPIN, ID_UNIT, ID_TEMPO, ID_PLUGIN = 0x7D47, ID_OFFSET = 0x7D49, ID_OFFSET_SPIN, ID_LOOP_GET, ID_LOOP_SETUP, ID_LOOP_CHECK, ID_LOOP_UNDO, ID_LOOP_TITLE, ID_KEYBOARD, ID_THEME, ID_SIZE, ID_VERSION, ID_FL_PATH, ID_FL_PICK };
 enum { ID_PAGES = 1007, ID_PAGE_PLACE = 1009 };
 static const UINT kShowOurPage = WM_APP + 0x3D2;
 static const char* const kRootProc = "DominoLinkPrefsProc";
@@ -50,6 +50,10 @@ static void ShowVersion() {
     SetDlgItemTextA(g_page, ID_VERSION, g_pending.size != g_startSize || ThemesRestart() ? "Restart Domino to see it." : "Domino+ " DOMINO_PLUS_VERSION);
 }
 
+namespace startfl {                                    // start_fl.h
+static std::wstring Program();
+static void SetProgram(const std::wstring& exe);
+}
 static void AskForRestart();                           // restart.h
 static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) return FALSE;
@@ -92,6 +96,13 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
         g_pending.plugin = SendMessageA((HWND)lp, BM_GETCHECK, 0, 0) == BST_CHECKED;
     } else if (id >= ID_LOOP_GET && id <= ID_LOOP_UNDO && code == BN_CLICKED) {   // these work right away, not with OK
         (id == ID_LOOP_GET ? loop::Download : id == ID_LOOP_SETUP ? loop::SetUp : id == ID_LOOP_CHECK ? loop::Check : loop::Undo)(g_prefRoot, GetDlgItem(page, ID_LOOP_TITLE));
+    } else if (id == ID_FL_PATH && code == EN_CHANGE) {
+        wchar_t t[MAX_PATH] = L"";
+        GetWindowTextW((HWND)lp, t, MAX_PATH);
+        g_pending.fl = t;
+    } else if (id == ID_FL_PICK && code == BN_CLICKED) {
+        std::wstring exe = g_pending.fl;
+        if (Pick(g_prefRoot, &exe, L"FL64.exe")) SetDlgItemTextW(page, ID_FL_PATH, exe.c_str());
     } else if (id == ID_SIZE && code == CBN_SELCHANGE) {
         int i = (int)SendMessageA((HWND)lp, CB_GETCURSEL, 0, 0);
         if (i >= 0) g_pending.size = (int)SendMessageA((HWND)lp, CB_GETITEMDATA, i, 0);
@@ -131,10 +142,13 @@ static void FillPage() {
     AddNumber(ID_AMOUNT, ID_SPIN, 76, 11, g_pending.amount, 64, 1);
     HWND unit = AddControl(L"COMBOBOX", L"", list, 122, 11, 62, 60, ID_UNIT);
     AddControl(L"BUTTON", L"FL Studio", BS_GROUPBOX, 0, 35, 257, 44);
-    HWND tempo = AddControl(L"BUTTON", L"&Send tempo", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 47, 100, 10, ID_TEMPO);
-    AddControl(L"STATIC", L"Recording o&ffset:", label, 8, 61, 66, 12);
-    AddNumber(ID_OFFSET, ID_OFFSET_SPIN, 76, 60, g_pending.offset, kMaxOffset, 5);
-    AddControl(L"STATIC", L"ms", label, 122, 61, 100, 12);
+    HWND tempo = AddControl(L"BUTTON", L"&Send tempo", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 47, 66, 10, ID_TEMPO);
+    AddControl(L"STATIC", L"Recording o&ffset:", label, 118, 46, 62, 12);
+    AddNumber(ID_OFFSET, ID_OFFSET_SPIN, 182, 45, g_pending.offset, kMaxOffset, 5);
+    AddControl(L"STATIC", L"ms", label, 228, 46, 20, 12);
+    AddControl(L"STATIC", L"Pro&gram:", label, 8, 62, 34, 12);
+    AddControl(L"EDIT", g_pending.fl.c_str(), ES_AUTOHSCROLL | WS_TABSTOP, 44, 61, 178, 13, ID_FL_PATH, WS_EX_CLIENTEDGE);
+    AddControl(L"BUTTON", L"...", BS_PUSHBUTTON | WS_TABSTOP, 225, 61, 24, 13, ID_FL_PICK);
     AddControl(L"BUTTON", L"MIDI keyboard", BS_GROUPBOX, 0, 84, 257, 30);
     HWND keys = AddControl(L"COMBOBOX", L"", list, 8, 95, 176, 100, ID_KEYBOARD);
     AddControl(L"BUTTON", L"Domino Window plugin", BS_GROUPBOX, 0, 119, 257, 26);
@@ -247,6 +261,7 @@ static void AddOurPage(HWND root) {   // the Preferences are ready to be shown
     g_prefRoot = root;
     g_pending = g_set;
     g_pending.plugin = IsPluginDomino();
+    g_pending.fl = startfl::Program();
     struct { DLGTEMPLATE d; WORD menu, cls, title; } empty = {};
     empty.d.style = WS_CHILD | WS_CLIPSIBLINGS | DS_CONTROL;
     empty.d.dwExtendedStyle = WS_EX_CONTROLPARENT;

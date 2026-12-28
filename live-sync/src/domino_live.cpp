@@ -21,6 +21,7 @@
 //   * A project remembers its Domino song. With another song open in Domino, nothing is written until the
 //     user says so.
 #include "../../fl-plugin/src/domino_view.h"
+#include "connect_share.h"
 #include "fl_plugin.h"
 #include "fl_python.h"
 #include "live_share.h"
@@ -138,6 +139,14 @@ struct Live : FlPlugin {
     bool turn = false;                             // the piano roll still shows the channel from before
 
     bool paused = false, settled = false;          // settled: FL has everything, nothing to compare
+    // Domino's "Connect Domino Live"
+    ConnectShare* line = nullptr;                  // of the connected Domino; null: none, or one from before there was Connect
+    HANDLE lineMap = nullptr;
+    DWORD linePid = 0, sharePid = 0;
+    LONG commands = 0;                             // from its menu, done already
+    HWND asked = nullptr;                          // the Domino in our window that was asked to connect
+    bool canConnect = false;                       // the Domino that is there has Connect: it also has the settings
+    std::wstring told;
     std::vector<LiveNote> part[256];
 
     Live(FlHost* h, intptr_t tag) : host(h) {
@@ -171,15 +180,17 @@ struct Live : FlPlugin {
         return -1;
     }
     void Buttons() {
-        bool ask = on && !paused && share && Asks() >= 0;
-        if (!view.view || (view.showExtra == (paused || ask) && view.showExtra2 == ask)) return;
+        bool ask = !line && on && !paused && share && Asks() >= 0, use = !line && paused;
+        if (!view.view || (view.showExtra == (use || ask) && view.showExtra2 == ask)) return;
         SetWindowTextW(view.extraButton, ask ? L"Use Domino's" : L"Use this song");
         SetWindowLongPtrW(view.extraButton, GWLP_ID, ask ? ID_USE_DOMINO : ID_SEND);
-        view.showExtra = paused || ask;
+        view.showExtra = use || ask;
         view.showExtra2 = ask;
         LayoutBar(&view);
     }
-    void AddItems(HMENU m) {
+    void AddItems(HMENU m) {                       // for a Domino that has no Connect
+        HWND w = view.domino ? view.domino : g_holder ? g_holder->domino : RunningDomino();
+        if (canConnect || !w || GetPropW(w, linkmenu::kOwnProp)) return;
         AppendMenuW(m, MF_STRING | (on ? MF_CHECKED : 0), ID_LIVE, L"Li&ve sync");
         AppendMenuW(m, MF_STRING, ID_SEND, paused ? L"&Use this song" : L"S&end everything again");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -187,6 +198,7 @@ struct Live : FlPlugin {
     void Command(int id) {
         if (id == ID_LIVE) {
             on = !on;
+            nextFind = 0;
             if (on && g_active != this && !g_active) g_active = this;
         } else if (id == ID_SEND) {                // also "Use this song"
             if (bound) for (uint64_t& w : written) w = 1;   // every part again, also the empty ones
@@ -211,13 +223,25 @@ struct Live : FlPlugin {
             settled = false;
         }
     }
-    void Status(const std::wstring& text, bool warning = false) {
+    void Tell(const std::wstring& text, LONG state) {   // Domino shows it at its dot
+        LONG choices = paused ? CONNECT_USE_SONG : share && Asks() >= 0 ? CONNECT_BOTH : 0;
+        if (!line || (text == told && line->state == state && line->choices == choices)) return;
+        told = text;
+        InterlockedIncrement(&line->lock);
+        line->state = state;
+        line->choices = choices;
+        wcsncpy_s(line->text, text.c_str(), _TRUNCATE);
+        MemoryBarrier();
+        InterlockedIncrement(&line->lock);
+    }
+    void Status(const std::wstring& text, bool warning = false, LONG state = CONNECT_WAIT) {
         Buttons();
+        Tell(text, warning ? CONNECT_WRONG : state);
         if (text == shown) return;
         shown = text;
         warn = warning;
         if (view.view && view.extraStatus) {
-            SetWindowTextW(view.extraStatus, text.c_str());
+            SetWindowTextW(view.extraStatus, line ? L"" : text.c_str());
             InvalidateRect(view.extraStatus, nullptr, TRUE);
         }
         if (warning) {                             // also in FL's hint bar, for when this window is closed
@@ -233,8 +257,60 @@ struct Live : FlPlugin {
     }
 
     // ------------------------------------------------------------------------------ Domino --
+    void SetLine(DWORD pid) {                      // 0 = none
+        if (pid == linePid) return;
+        if (line) line->alive = 0, UnmapViewOfFile(line);
+        if (lineMap) CloseHandle(lineMap);
+        line = nullptr;
+        lineMap = nullptr;
+        linePid = 0;
+        shown.clear();                             // our window shows it only without a line
+        told.clear();
+        if (!pid) return;
+        wchar_t name[64];
+        ConnectName(name, pid);
+        lineMap = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+        line = lineMap ? (ConnectShare*)MapViewOfFile(lineMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ConnectShare)) : nullptr;
+        if (line && line->magic == kConnectMagic) {
+            linePid = pid;
+            commands = line->command;
+            return;
+        }
+        if (line) UnmapViewOfFile(line);
+        if (lineMap) CloseHandle(lineMap);         // it has ended
+        line = nullptr;
+        lineMap = nullptr;
+    }
+    static DWORD ConnectedDomino() {
+        HANDLE m = OpenFileMappingW(FILE_MAP_READ, FALSE, ConnectedName());
+        volatile LONG* p = m ? (volatile LONG*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, sizeof(LONG)) : nullptr;
+        DWORD pid = p ? *p : 0;
+        if (p) UnmapViewOfFile((void*)p);
+        if (m) CloseHandle(m);
+        return pid;
+    }
+    static ConnectShare* CanConnect(DWORD pid) {   // to be unmapped
+        wchar_t name[64];
+        ConnectName(name, pid);
+        HANDLE m = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+        auto c = m ? (ConnectShare*)MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ConnectShare)) : nullptr;
+        if (m) CloseHandle(m);
+        return c;
+    }
+    void AskToConnect() {                          // opened inside of our window: no click needed
+        if (view.domino == asked) return;
+        asked = view.domino;
+        DWORD pid = 0;
+        if (asked) GetWindowThreadProcessId(asked, &pid);
+        ConnectShare* c = pid ? CanConnect(pid) : nullptr;
+        if (!c) return;
+        InterlockedIncrement(&c->ask);
+        UnmapViewOfFile(c);
+        PostMessageW(asked, RegisterWindowMessageW(kConnectMessage), 0, 0);
+    }
     void Detach() {
         if (!share) return;
+        share->alive = 0;                          // Domino plays everything itself again
         share->playing = share->follow = 0;
         if (old) UnmapViewOfFile(old);
         if (oldMap) CloseHandle(oldMap);
@@ -246,12 +322,27 @@ struct Live : FlPlugin {
         domino = nullptr;
     }
     bool Attach() {                                // finds Domino and its shared memory
-        if (share && WaitForSingleObject(domino, 0) == WAIT_TIMEOUT) return true;
+        AskToConnect();
+        bool alive = share && WaitForSingleObject(domino, 0) == WAIT_TIMEOUT, before = share && !linePid;
+        DWORD pid = ConnectedDomino();
+        SetLine(pid);
+        HWND w = nullptr;
+        if (line) {
+            canConnect = on = true;                // Domino has the switch
+            if (alive && sharePid == pid) return true;
+        } else {
+            if (before && alive && on) return true;
+            w = view.domino ? view.domino : g_holder ? g_holder->domino : RunningDomino();
+            pid = 0;
+            if (w) GetWindowThreadProcessId(w, &pid);
+            ConnectShare* c = w ? CanConnect(pid) : nullptr;
+            canConnect = c != nullptr;
+            if (c) UnmapViewOfFile(c);
+        }
         Detach();
-        HWND w = view.domino ? view.domino : g_holder ? g_holder->domino : RunningDomino();
-        if (!w) return Status(L"Waiting for Domino."), false;
-        DWORD pid = 0;
-        GetWindowThreadProcessId(w, &pid);
+        if (canConnect && !line) return Status(L"Not connected. In Domino: Domino+ > Connect Domino Live."), false;
+        if (!line && !on) return Status(L"Live sync is off."), false;
+        if (!pid) return Status(L"Waiting for Domino."), false;
         wchar_t name[64];
         LiveName(name, pid);
         HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid), m = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
@@ -260,17 +351,18 @@ struct Live : FlPlugin {
             if (s) UnmapViewOfFile(s);
             if (m) CloseHandle(m);
             if (process) CloseHandle(process);
-            LiveStartName(name, pid);
-            if (HANDLE start = OpenEventW(EVENT_MODIFY_STATE, FALSE, name)) {   // its half of live sync sleeps until it is asked for
+            OldLiveStartName(name, pid);
+            if (HANDLE start = OpenEventW(EVENT_MODIFY_STATE, FALSE, name)) {   // Domino 1.00: its half sleeps until it is asked for
                 SetEvent(start);
                 CloseHandle(start);
             }
             ULONGLONG now = GetTickCount64();      // while it starts or asks something, it is not there yet
-            if (pid != seenPid || !IsWindowEnabled(w)) seenPid = pid, seenSince = now;
+            if (pid != seenPid || (w && !IsWindowEnabled(w))) seenPid = pid, seenSince = now;
             if (now - seenSince < 5000) return Status(L"Waiting for Domino."), false;
             return Status(L"\u26A0 This Domino has no live sync.", true), false;
         }
         domino = process;
+        sharePid = pid;
         map = m;
         version = 0;
         for (volatile LONG& p : s->parts) p = 0;
@@ -315,7 +407,8 @@ struct Live : FlPlugin {
         for (const LiveNote& k : notes)
             if (k.port < 16 && k.channel < 16) part[k.port * 16 + k.channel].push_back(k);
         // A new project doesn't take a song that was already open in Domino without asking
-        if (first || other) paused = bound ? !SameSong() : first && !notes.empty();
+        bool clicked = line && InterlockedExchange(&line->clicked, 0);   // unless someone just clicked Connect
+        if (first || other) paused = bound ? !SameSong() : first && !notes.empty() && !clicked;
         if (!paused) Bind();
         return true;
     }
@@ -471,14 +564,14 @@ struct Live : FlPlugin {
         for (size_t a = 0; a < out.size();) {
             size_t b = out.find('\n', a);
             if (b == std::string::npos) b = out.size();
-            std::string line = out.substr(a, b - a);
+            std::string row = out.substr(a, b - a);
             a = b + 1;
             int number = 0, used = 0;
-            if (line.size() < 3 || sscanf_s(line.c_str() + 1, "%d %n", &number, &used) != 1) continue;
-            if (line[0] == 'c') channelNames.push_back(line.c_str() + 1 + used);
-            int p = PartOf(line.c_str() + 1 + used);
+            if (row.size() < 3 || sscanf_s(row.c_str() + 1, "%d %n", &number, &used) != 1) continue;
+            if (row[0] == 'c') channelNames.push_back(row.c_str() + 1 + used);
+            int p = PartOf(row.c_str() + 1 + used);
             if (p < 0) continue;
-            if (line[0] == 'P') {
+            if (row[0] == 'P') {
                 if (!slots[p].pattern) slots[p].pattern = number;
             } else {
                 if (slots[p].channel < 0) slots[p].channel = number;
@@ -862,12 +955,12 @@ struct Live : FlPlugin {
             return Status(L"\u26A0 " + Wide((list(noPart) + "there is no pattern \"Domino " + PartName(noPart[0]) + "\" in this project.").c_str()), true);
         for (int p = 0; p < 256; p++)
             if (elsewhere[p]) return Status(L"\u26A0 The notes in \"Domino " + Wide(PartName(p).c_str()) + L"\" are not on its channel.", true);
-        if (recording) return Status(L"Recording: changes wait.");
+        if (recording) return Status(L"Recording: changes wait.", false, CONNECT_OK);
         for (int p = 0; p < 256; p++)
-            if (dirty[p]) return noFile ? Status(L"\u26A0 Can't find the FL project file.", true) : Status(L"Save in FL to send " + Wide(PartName(p).c_str()) + L" to Domino.");
+            if (dirty[p]) return noFile ? Status(L"\u26A0 Can't find the FL project file.", true) : Status(L"Save in FL to send " + Wide(PartName(p).c_str()) + L" to Domino.", false, CONNECT_WRONG);
         wchar_t text[400];
         swprintf_s(text, L"Live: %zu note%s in %d channel%s, from %s.", notes.size(), notes.size() == 1 ? L"" : L"s", used, used == 1 ? L"" : L"s", name.substr(0, 200).c_str());
-        Status(text);
+        Status(text, false, CONNECT_OK);
     }
 
 #ifdef DOMINO_LIVE_TEST
@@ -882,9 +975,12 @@ struct Live : FlPlugin {
         if (g_active != this) return Status(L"Another Domino Live is syncing.");
         ULONGLONG now = GetTickCount64();
         LookAtProject(now);
-        if (!on) {
-            if (share) Detach();
-            return Status(L"Live sync is off.");
+        if (line) {
+            line->alive = (LONGLONG)now;
+            if (line->command != commands) {       // from Domino's menu
+                commands = line->command;
+                Command(line->commandId == CONNECT_DOMINO ? ID_USE_DOMINO : line->commandId == CONNECT_FL ? ID_USE_FL : ID_SEND);
+            }
         }
         if (!share || now >= nextFind) {
             if (!share && now < nextFind) return;
@@ -912,6 +1008,7 @@ struct Live : FlPlugin {
         if (g_active == this) g_active = nullptr;
         FreeView(&view);
         Detach();
+        SetLine(0);
         if (old) UnmapViewOfFile(old);
         if (oldMap) CloseHandle(oldMap);
         delete this;

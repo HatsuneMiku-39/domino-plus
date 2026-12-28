@@ -96,26 +96,50 @@ static std::string Join(const Names& n) {   // "1, 2 and SysEx"
     return s;
 }
 
-static bool FindExe(char* exe) {
+static std::wstring Running() {                        // where the running one is
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) return L"";
+    PROCESSENTRY32 e = {sizeof e};
+    std::wstring exe;
+    for (BOOL ok = Process32First(all, &e); ok && exe.empty(); ok = Process32Next(all, &e)) {
+        if (_stricmp(e.szExeFile, kProcess)) continue;
+        wchar_t path[MAX_PATH];
+        DWORD size = MAX_PATH;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+        if (p && QueryFullProcessImageNameW(p, 0, path, &size)) exe = path;
+        if (p) CloseHandle(p);
+    }
+    CloseHandle(all);
+    return exe;
+}
+
+static std::wstring Usual() {
 #ifdef DOMINO_LINK_TEST_LOOP
-    return GetEnvironmentVariableA("DOMINO_LINK_FAKE_LOOP", exe, MAX_PATH) && GetFileAttributesA(exe) != INVALID_FILE_ATTRIBUTES;
+    wchar_t fake[MAX_PATH];
+    return GetEnvironmentVariableW(L"DOMINO_LINK_FAKE_LOOP", fake, MAX_PATH) && IsFile(fake) ? fake : L"";
 #else
-    for (const char* folder : {"ProgramFiles(x86)", "ProgramFiles"}) {
-        DWORD n = GetEnvironmentVariableA(folder, exe, MAX_PATH);
-        if (!n || n > MAX_PATH - 50) continue;
-        strcat_s(exe, MAX_PATH, "\\Tobias Erichsen\\loopMIDI\\loopMIDI.exe");
-        if (GetFileAttributesA(exe) != INVALID_FILE_ATTRIBUTES) return true;
+    for (int folder : {CSIDL_PROGRAM_FILESX86, CSIDL_PROGRAM_FILES}) {
+        wchar_t path[MAX_PATH];
+        if (FAILED(SHGetFolderPathW(nullptr, folder, nullptr, 0, path))) continue;
+        std::wstring exe = std::wstring(path) + L"\\Tobias Erichsen\\loopMIDI\\loopMIDI.exe";
+        if (IsFile(exe)) return exe;
     }
-    DWORD size = MAX_PATH;   // installed somewhere else: its entry for starting with Windows
-    if (RegGetValueA(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Run", "loopMIDI", RRF_RT_REG_SZ, nullptr, exe,
-                     &size) != ERROR_SUCCESS)
-        return false;
-    if (exe[0] == '"') {
-        memmove(exe, exe + 1, strlen(exe));
-        if (char* end = strchr(exe, '"')) *end = 0;
-    }
-    return GetFileAttributesA(exe) != INVALID_FILE_ATTRIBUTES;
+    std::wstring exe = FromRegistry(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"loopMIDI");   // it starts with Windows
+    if (!exe.empty() && exe[0] == L'"') exe = exe.substr(1, exe.find(L'"', 1) - 1);
+    return IsFile(exe) ? exe : L"";
 #endif
+}
+
+static const wchar_t kSetting[] = L"LoopMidiExe";      // where it was seen or shown to us, if not in its usual folder
+static std::wstring FindExe() {
+    std::wstring usual = Usual(), running = Running();
+    if (!running.empty()) {
+        if (_wcsicmp(running.c_str(), usual.c_str())) Remember(ValueName(kSetting), running);
+        return running;
+    }
+    if (!usual.empty()) return usual;
+    std::wstring exe = FromRegistry(HKEY_CURRENT_USER, kPluginKey, ValueName(kSetting));
+    return IsFile(exe) ? exe : L"";
 }
 
 static bool IsRunning() {
@@ -133,16 +157,15 @@ static int Say(HWND w, const std::string& text, UINT kind = MB_OK | MB_ICONINFOR
 }
 
 static bool Start(HWND w) {
-    char exe[MAX_PATH];
-    if (!FindExe(exe)) return false;
-    STARTUPINFOA si = {sizeof si};
+    std::wstring exe = FindExe();
+    if (exe.empty()) return false;
+    STARTUPINFOW si = {sizeof si};
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_SHOWMINNOACTIVE;
     PROCESS_INFORMATION pi;
-    std::string dir = exe, cmd = std::string("\"") + exe + "\"";
-    dir.erase(dir.find_last_of('\\'));
-    if (!CreateProcessA(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
-        Log("loopMIDI: couldn't start %s (error %lu)", exe, GetLastError());
+    std::wstring cmd = L"\"" + exe + L"\"";
+    if (!CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, Folder(exe).c_str(), &si, &pi)) {
+        Log("loopMIDI: couldn't start %ls (error %lu)", exe.c_str(), GetLastError());
         Say(w, "loopMIDI couldn't be started.", MB_OK | MB_ICONWARNING);
         return false;
     }
@@ -203,10 +226,14 @@ static void Download(HWND w, HWND) {
 }
 
 static void SetUp(HWND w, HWND status) {
-    char exe[MAX_PATH];
-    if (!FindExe(exe)) {
-        Say(w, "loopMIDI isn't installed. Press Download.");
-        return;
+    std::wstring exe = FindExe();
+    if (exe.empty()) {
+        if (Say(w, "loopMIDI wasn't found. Is it installed in another folder?", MB_YESNO | MB_ICONQUESTION) != IDYES) {
+            Say(w, "Press Download and install it first.");
+            return;
+        }
+        if (!Pick(w, &exe, L"loopMIDI.exe")) return;
+        Remember(ValueName(kSetting), exe);
     }
     Names add;
     if (Missing().empty()) {
@@ -292,16 +319,41 @@ static Result Try(const std::string& port) {
     return r;
 }
 
+// What is set wrong in Domino itself: port A has to play into "1", B into "2" and so on, the time code into "SysEx"
+static std::string DominoWrong() {
+    char out[MAX_PATH], device[128], section[] = "PortA";
+    strcpy_s(out, g_syncIni);
+    char* file = strrchr(out, '\\');
+    if (!file) return "";
+    strcpy_s(file + 1, MAX_PATH - (file + 1 - out), "MidiOut.ini");
+    Names all = Ports(), ports, want;
+    for (size_t i = 0; i + 1 < all.size(); i++, section[4]++) {
+        GetPrivateProfileStringA(section, "DevName", "", device, sizeof device, out);
+        if (all[i] == device) continue;
+        ports.push_back(std::string(1, section[4]));
+        want.push_back(all[i]);
+    }
+    if (ports.size() + 1 == all.size())
+        return "Domino doesn't use its ports yet. Click File > Import Preferences and open setup\\domino-settings\\DominoLink.dmc.";
+    if (!ports.empty())
+        return std::string("In Domino, port") + (ports.size() > 1 ? "s " : " ") + Join(ports) + " should be set to " + Join(want) + " (page MIDI-OUT).";
+    GetPrivateProfileStringA("MTCMaster", "MidiDeviceName", "", device, sizeof device, g_syncIni);
+    if (all.back() != device || !GetPrivateProfileIntA("MTCMaster", "Enable", 0, g_syncIni))
+        return "FL Studio can't follow Domino yet: MTC Master should be on and set to " + all.back() + " (page Synchronization).";
+    return "";
+}
+
 static void Check(HWND w, HWND) {
-    char exe[MAX_PATH];
     Names missing = Missing(), silent, used;
     if (!missing.empty()) {
-        Say(w, !FindExe(exe) ? "loopMIDI isn't installed. Press Download."
+        Say(w, FindExe().empty() ? "loopMIDI wasn't found. Not installed yet: press Download. In another folder: press Set up."
                : !IsRunning() ? "loopMIDI isn't running. Press Set up."
                               : (missing.size() == Ports().size() ? "The ports are missing." : "Missing: " + Join(missing) + ".") + " Press Set up.",
             MB_OK | MB_ICONWARNING);
         return;
     }
+    for (auto& p : Ports())
+        if (Find(p, false) < 0) return (void)Say(w, "loopMIDI has all ports, but Domino doesn't see them yet. Restart Domino.", MB_OK | MB_ICONWARNING);
     HCURSOR old = SetCursor(LoadCursor(nullptr, IDC_WAIT));
     int works = 0;
     for (auto& p : Ports()) {
@@ -316,8 +368,9 @@ static void Check(HWND w, HWND) {
         Say(w, "Nothing comes through: " + Join(silent) + ". Muted in loopMIDI?", MB_OK | MB_ICONWARNING);
         return;
     }
-    std::string text = "All ports work.";
+    std::string text = "All ports work.", wrong = DominoWrong();
     if (!used.empty()) text = std::to_string(works) + " ports work. In use, not tested: " + Join(used) + ".";
+    if (!wrong.empty()) return (void)Say(w, text + "\n\n" + wrong, MB_OK | MB_ICONWARNING);
     Say(w, text);
 }
 }  // namespace loop

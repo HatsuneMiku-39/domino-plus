@@ -127,8 +127,10 @@ static void DrawInPlugin(HWND w, DRAWITEMSTRUCT* d, const Item& i) {
         CloseThemeData(t);
     }
     bool grey = (d->itemState & (ODS_GRAYED | ODS_DISABLED)) != 0;
+    COLORREF dot, back = themed ? lit ? c.barLit : c.bar : RGB(255, 255, 255);
+    if (DotOf(i.data, &dot)) r = DrawDot(d->hDC, r, i.text.c_str(), dot, themed ? back : GetPixel(d->hDC, r.left + 1, (r.top + r.bottom) / 2));
     MenuText(d->hDC, i.text.c_str(), r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (d->itemState & ODS_NOACCEL ? DT_HIDEPREFIX : 0),
-             themed ? grey ? c.barGrey : c.barText : GetSysColor(grey ? COLOR_GRAYTEXT : COLOR_MENUTEXT), themed ? lit ? c.barLit : c.bar : RGB(255, 255, 255));
+             themed ? grey ? c.barGrey : c.barText : GetSysColor(grey ? COLOR_GRAYTEXT : COLOR_MENUTEXT), back);
     SelectObject(d->hDC, old);
 }
 
@@ -169,13 +171,20 @@ static bool MenuMessage(const Window& win, HWND w, UINT msg, WPARAM wp, LPARAM l
     return false;
 }
 
+static bool DotAt(HMENU menu, int n, COLORREF* c) {
+    MENUITEMINFOW i = {sizeof i, MIIM_DATA};
+    return GetMenuItemInfoW(menu, n, TRUE, &i) && DotOf(i.dwItemData, c);
+}
+
 static bool MenuBar(const Window& win, HWND w, UINT msg, WPARAM wp, LPARAM lp, LRESULT* done) {
     wchar_t text[256] = L"";
+    COLORREF dot;
     if (msg == kMeasureBarItem) {
         *done = Pass(win, w, msg, wp, lp);
         auto s = (BarSize*)lp;
         GetMenuStringW(s->bar.menu, s->position, text, 256, MF_BYPOSITION);
-        s->size.itemWidth = TextSize(text).cx + Real(14);
+        SIZE size = TextSize(text);
+        s->size.itemWidth = size.cx + (DotAt(s->bar.menu, s->position, &dot) ? DotRoom(size.cy) : 0) + Real(14);
         s->size.itemHeight = Real(max(19, GetSystemMetrics(SM_CYMENU) - 1));
         return true;
     }
@@ -195,6 +204,7 @@ static bool MenuBar(const Window& win, HWND w, UINT msg, WPARAM wp, LPARAM lp, L
             DrawThemeBackground(t, dc, MENU_BARITEM, state & ODS_SELECTED ? 3 : lit ? 2 : 1, &r, nullptr);
             CloseThemeData(t);
         } else FillRect(dc, &r, GetSysColorBrush(lit ? COLOR_MENUHILIGHT : COLOR_MENUBAR));
+        if (DotAt(item->bar.menu, item->position, &dot)) r = DrawDot(dc, r, text, dot, GetPixel(dc, r.left + 1, (r.top + r.bottom) / 2));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(grey ? COLOR_GRAYTEXT : COLOR_MENUTEXT));
         DrawTextW(dc, text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (state & ODS_NOACCEL ? DT_HIDEPREFIX : 0));

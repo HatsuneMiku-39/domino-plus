@@ -6,7 +6,9 @@ rem      Domino Link script; output "SysEx" on port 17
 rem   3. live sync (FL Studio 2026 or newer): copies the Domino Live plugin into FL's program folder, and
 rem      its templates. Windows asks for permission if FL is in Program Files.
 rem FL saves its own settings when it closes, so it must be closed while this runs.
-rem   fl-studio-setup.cmd [FL user data folder]   (default: Documents\Image-Line\FL Studio)
+rem FL Studio can be installed anywhere: its own setup notes where. If it isn't found, choose FL64.exe in Domino:
+rem File > Preferences > Domino+ > Program.
+rem   fl-studio-setup.cmd [FL user data folder]   (default: the one FL uses, else Documents\Image-Line\FL Studio)
 setlocal
 if "%~1"=="/plugin" goto plugin
 set "FIND=%SystemRoot%\System32\find.exe"
@@ -19,6 +21,7 @@ set "SELF=%~f0"
 
 call :closed
 set FLEXE=
+for /f "tokens=2,*" %%A in ('reg query "%DL%" /v FlStudioExe 2^>nul ^| "%FIND%" "REG_SZ"') do if exist "%%B" set "FLEXE=%%B"
 for %%H in (HKCU HKLM) do if not defined FLEXE for /f "tokens=3,*" %%A in ('reg query "%%H\Software\Image-Line\Shared\Paths" /v "FL Studio" 2^>nul ^| "%FIND%" "REG_SZ"') do if exist "%%B" set "FLEXE=%%B"
 
 call :settings
@@ -35,6 +38,7 @@ if not defined FOUND (
 )
 
 echo 1. Script and templates
+if "%FLDATA%"=="" for /f "tokens=3,*" %%A in ('reg query "%IL%\Shared\Paths" /v "Shared data" 2^>nul ^| "%FIND%" "REG_SZ"') do for %%D in ("%%B\.") do if exist "%%~fD\FL Studio\" set "FLDATA=%%~fD\FL Studio"
 if "%FLDATA%"=="" for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "[Environment]::GetFolderPath('MyDocuments')"`) do set "FLDATA=%%D\Image-Line\FL Studio"
 xcopy /y /i /q "%SRC%fl-studio-script\Domino Link" "%FLDATA%\Settings\Hardware\Domino Link" >nul || goto failed
 xcopy /y /i /q /s "%SRC%fl-studio-templates" "%FLDATA%\Projects\Templates\Domino" >nul || goto failed
@@ -91,7 +95,7 @@ exit /b 0
 
 rem Never stops the rest: without live sync everything else still works
 :live
-if not defined FLEXE (echo    FL Studio's program folder wasn't found. By hand: see live-sync\README.md & exit /b 0)
+if not defined FLEXE (echo    FL Studio wasn't found. In Domino, choose it under File, Preferences, Domino+, Program. Then run this again. & exit /b 0)
 set FLVER=0
 for /f %%V in ('powershell -NoProfile -Command "(Get-Item -LiteralPath $env:FLEXE).VersionInfo.FileMajorPart"') do set "FLVER=%%V"
 if %FLVER% lss 26 (echo    Needs FL Studio 2026, left out. & exit /b 0)

@@ -16,15 +16,19 @@
 //     ..\setup\domino-settings\DominoLink.dmc, the way File > Import Preferences does.
 //   * A "Domino+" menu with the same settings (link_menu.h).
 //   * A "MIDI Controller" menu that gives a controller to Domino, or back to FL Studio (controller.h).
+//   * "Connect Domino Live" and "Start FL Studio" in the Domino+ menu, and the dot that shows the connection (connect.h,
+//     start_fl.h).
 //   * Buttons on that page to get, set up and check loopMIDI (loopmidi.h).
 //   * When a plugin opens Domino, it stays out of sight until it is in the plugin window (plugin_start.h).
 //   * If FL Studio crashes while Domino is in its plugin window (fl-plugin), Domino saves a backup first.
-// Live sync is not in here: it is an add-on of its own (domino-live).
+// Live sync itself is not in here: it is an add-on of its own (domino-live), loaded when it gets connected.
 // Domino's internals are found by the code of its own commands; if they don't match (another Domino
 // build), the pre-roll stays off and the rest keeps working. A log is written to %TEMP%\DominoLink.log.
 #include "../common/domino.h"
 #include <commctrl.h>
+#include <shlobj.h>
 #include <cmath>
+#include <string>
 #include <vector>
 #include "tempo.h"
 #include "link_menu.h"
@@ -41,6 +45,7 @@ struct Settings {
     int sendTempo = 1;   // send the tempo to FL Studio
     int offset = 0;      // recording offset in ms: 0 for FL Studio 2026, about 50 for FL Studio 21
     int size = 100;      // of Domino in %, for "Domino Size.dll"
+    std::wstring fl;     // where FL64.exe is, while the Preferences are open (kept in the registry)
     bool plugin = false; // FL Studio's Domino Window plugin opens this Domino (kept in the registry)
 };
 static const int kMaxOffset = 500;
@@ -521,6 +526,7 @@ static void SetLinkValues(const linkmenu::Values& v) {
     KeepSettings();
 }
 
+#include "programs.h"
 #include "loopmidi.h"
 #include "prefs_page.h"
 
@@ -579,6 +585,7 @@ static LRESULT CALLBACK BeforeWndProcHook(int code, WPARAM wp, LPARAM lp) {
                 bool resized = g_pending.size != g_set.size;
                 g_set = g_pending;
                 SetPluginDomino(g_set.plugin);
+                if (IsFile(g_set.fl) || g_set.fl.empty()) startfl::SetProgram(g_set.fl);
                 g_moveKeyboard = true;
                 KeepSettings();
                 if (resized) AskForRestart();
@@ -647,6 +654,7 @@ static VOID CALLBACK FirstStartTimer(HWND, UINT, UINT_PTR, DWORD) {
     PostMessageA(main, WM_CLOSE, 0, 0);
 }
 
+static bool g_restart = false;
 static void StartAgain();
 #include "controller.h"
 #include "restart.h"
@@ -748,6 +756,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     g_mainThread = GetCurrentThreadId();
     UseDominoSize(instance);
     pluginstart::Begin();
+    connect::Begin(instance);
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_qpcScale = 1.0 / (double)f.QuadPart;

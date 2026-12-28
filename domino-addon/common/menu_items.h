@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "bar_dot.h"
 
 // What Windows sends while it draws a menu bar. Not documented, but the same since Windows Vista.
 struct BarMenu { HMENU menu; HDC dc; DWORD flags; };
@@ -160,7 +161,9 @@ static const int kLeft = 32, kRight = 20, kGap = 24;   // before the text, after
 
 static void MeasureItem(MEASUREITEMSTRUCT* m, const Item& i) {
     if (i.bar) {
-        m->itemWidth = max(0, TextSize(i.text).cx + Real(14) - GetSystemMetrics(SM_CXMENUCHECK));
+        SIZE text = TextSize(i.text);
+        COLORREF dot;
+        m->itemWidth = max(0, text.cx + (DotOf(i.data, &dot) ? DotRoom(text.cy) : 0) + Real(14) - GetSystemMetrics(SM_CXMENUCHECK));
         m->itemHeight = Real(max(19, GetSystemMetrics(SM_CYMENU) - 1));
         return;
     }

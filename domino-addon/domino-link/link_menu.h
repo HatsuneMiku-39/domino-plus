@@ -1,5 +1,5 @@
-// The settings in the "Domino+" menu. The add-on shows it in Domino's menu bar. While Domino is in a plugin
-// window, the plugin (fl-plugin, live-sync) shows it at the top instead, with its own commands added.
+// The settings in the "Domino+" menu in Domino's menu bar. Dominos up to 1.00 hid it inside of a plugin window: there the
+// plugin (fl-plugin, live-sync) still shows them at the top.
 //
 // The add-on notes the settings on Domino's main window, so the plugin can read them without waiting for Domino,
 // and takes changes from the plugin as a posted message.
@@ -10,10 +10,12 @@
 
 namespace linkmenu {
 static const wchar_t* const kProp = L"DominoLinkSettings";      // on Domino's window: the settings
-static const wchar_t* const kShownProp = L"DominoLinkMenuInPlugin";   // the plugin around it shows this menu
+static const wchar_t* const kShownProp = L"DominoLinkMenuInPlugin";   // from the plugin: old Dominos hide the menu
+static const wchar_t* const kOwnProp = L"DominoPlusMenu";       // on Domino's window: it always shows the menu itself
 static const wchar_t* const kMessage = L"DominoLinkSetSettings";      // to Domino's window, wParam: the new settings
 static const int kPreferences = 32793;             // Domino's own command
-enum { ID_FIRST = 0x7E80, ID_PREROLL = ID_FIRST, ID_OFFSET = 0x7EA0, ID_TEMPO = 0x7EB0, ID_VALUES, ID_THIS_DOMINO, ID_LAST = 0x7EBF };
+enum { ID_FIRST = 0x7E80, ID_PREROLL = ID_FIRST, ID_OFFSET = 0x7EA0, ID_TEMPO = 0x7EB0, ID_VALUES, ID_THIS_DOMINO,
+       ID_CONNECT, ID_DISCONNECT, ID_LIVE_SEND, ID_LIVE_DOMINO, ID_LIVE_FL, ID_START_FL, ID_LAST = 0x7EBF };
 
 struct Values {
     int amount, unit;      // pre-roll; unit 0 = 16th notes, 1 = beats

@@ -3,8 +3,8 @@
 // Domino.exe stays as it is. It uses the system's version.dll, and Windows takes the one next to the program first,
 // so this one is loaded. It passes those functions on unchanged (proxy_stubs.asm) and loads our add-ons:
 //   * "addons\Domino Size.dll", "addons\Domino Themes.dll" and "addons\Domino Link.dll" when Domino starts.
-//   * "addons\Domino Live.dll" only when it is needed: the Domino Live plugin in FL Studio asks for it by setting
-//     the event Local\DominoLiveStart-<pid>. Without the plugin it is never loaded.
+//   * "addons\Domino Live.dll" only when Domino Live is connected (Domino+ > Connect Domino Live): "Domino Link.dll" then
+//     sets the event Local\DominoLiveConnect-<pid>. Else it is never loaded.
 // Each add-on can be deleted. Without version.dll, Domino is the plain one.
 #include "../common/domino.h"
 #include "../../live-sync/src/live_share.h"

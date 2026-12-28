@@ -46,5 +46,7 @@ struct LiveShare {
 static const size_t kLiveBytes = sizeof(LiveShare) + sizeof(LiveNote) * kLiveMaxNotes;
 
 static void LiveName(wchar_t (&name)[64], DWORD pid) { swprintf_s(name, L"Local\\DominoLinkLive-%lu", pid); }
-// Domino's loader waits for this event and only then loads its half of live sync.
-static void LiveStartName(wchar_t (&name)[64], DWORD pid) { swprintf_s(name, L"Local\\DominoLiveStart-%lu", pid); }
+// Domino's loader waits for this event and only then loads its half of live sync. Domino Link sets it when Domino connects.
+inline void LiveStartName(wchar_t (&name)[64], DWORD pid) { swprintf_s(name, L"Local\\DominoLiveConnect-%lu", pid); }
+// Dominos up to 1.00 have no Connect. There the plugin sets it.
+static void OldLiveStartName(wchar_t (&name)[64], DWORD pid) { swprintf_s(name, L"Local\\DominoLiveStart-%lu", pid); }

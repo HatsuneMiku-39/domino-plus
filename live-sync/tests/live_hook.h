@@ -16,8 +16,8 @@ void TestHook() {
         for (size_t end; (end = rest.find('\n')) != std::string::npos; rest.erase(0, end + 1)) {
             double t;
             int port, used = 0;
-            std::string line = rest.substr(0, end);
-            if (sscanf_s(line.c_str(), "%lf %d %n", &t, &port, &used) == 2 && port == 17) code += "_feed('" + line.substr(used, line.find_last_not_of("\r ") + 1 - used) + "')\n";
+            std::string row = rest.substr(0, end);
+            if (sscanf_s(row.c_str(), "%lf %d %n", &t, &port, &used) == 2 && port == 17) code += "_feed('" + row.substr(used, row.find_last_not_of("\r ") + 1 - used) + "')\n";
         }
         if (!code.empty()) py::RunIn(fed, "from __main__ import _feed\n" + code, out);
         out.clear();

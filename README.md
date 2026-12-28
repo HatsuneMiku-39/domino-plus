@@ -61,12 +61,15 @@ Only FL Studio is tested.
 
 What you write in Domino appears in FL Studio by itself. The FL Studio setup above installs it.
 
-1. In FL, click **File → New from template → Domino → Domino Live A1-A16**.
-2. In the mixer, click the track **Domino Live**, then **Domino Live** on the right.
+1. In Domino, click **Domino+ → Start FL Studio**. It opens a new FL project for your song.
+2. Is FL already open? Click **Domino+ → Connect Domino Live** in Domino, and in FL
+   **File → New from template → Domino → Domino Live A1-A16**.
 
-   ![Domino Live in the mixer](images/fl-mixer.png)
+Right of **Domino+** you now see a dot: green is connected, red is not in sync, grey is waiting for
+FL. Click it to see why, to send everything again or to disconnect.
 
-Domino opens inside FL Studio:
+You can also have Domino inside FL Studio: in the mixer, click the track **Domino Live**, then
+**Domino Live** on the right.
 
 ![Domino inside Domino Live](images/domino-live.png)
 
@@ -95,5 +98,7 @@ start it first.
 ## Problems
 
 - **No sound:** is loopMIDI running? Then click **File → Preferences → Domino+ → Check**.
+- **loopMIDI or FL Studio isn't found:** click **File → Preferences → Domino+**. For loopMIDI, click
+  **Set up** and choose `loopMIDI.exe`. For FL, choose `FL64.exe` at **Program**.
 - **No Domino+ page:** `version.dll` and the folder `addons` must be next to `Domino.exe`.
 - **Something else:** [open an issue](https://github.com/HatsuneMiku-39/domino-plus/issues).

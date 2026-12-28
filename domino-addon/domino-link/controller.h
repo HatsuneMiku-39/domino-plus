@@ -576,33 +576,25 @@ static void RefreshTitle() {   // "MIDI Controller: <the one Domino uses>"
     }
 }
 
-// The "Domino+" menu (link_menu.h), left of MIDI Controller
+#include "connect.h"
+#include "start_fl.h"
+
+// The "Domino+" menu (link_menu.h), right of MIDI Controller
 static void NoteSettings() {   // for the plugins
     if (g_main) SetPropW(g_main, linkmenu::kProp, (HANDLE)linkmenu::Pack(LinkValues()));
 }
 
 static void FillLinkMenu() {
     while (DeleteMenu(g_linkMenu, 0, MF_BYPOSITION)) {}
+    if (connect::g_share && !connect::On()) {          // connected: the entry with the dot has the rest
+        AppendMenuW(g_linkMenu, MF_STRING, linkmenu::ID_CONNECT, L"&Connect Domino Live");
+        AppendMenuW(g_linkMenu, MF_STRING, linkmenu::ID_START_FL, L"Start &FL Studio");
+        AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
+    }
     linkmenu::Append(g_linkMenu, LinkValues());
     AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_linkMenu, MF_STRING | (IsPluginDomino() ? MF_CHECKED : 0), linkmenu::ID_THIS_DOMINO,
                 L"&Use in Domino Window plugin");
-}
-
-static int BarPosition(HMENU menu) {
-    HMENU bar = GetMenu(g_main);
-    for (int i = GetMenuItemCount(bar) - 1; i >= 0; i--)
-        if (GetSubMenu(bar, i) == menu) return i;
-    return -1;
-}
-
-static void RefreshLinkMenu() {   // a plugin that has Domino in it may show this menu itself
-    bool want = !GetPropW(g_main, linkmenu::kShownProp);
-    int at = BarPosition(g_linkMenu);
-    if (want == (at >= 0)) return;
-    if (want) InsertMenuW(GetMenu(g_main), BarPosition(g_menu), MF_BYPOSITION | MF_POPUP | MF_STRING, (UINT_PTR)g_linkMenu, L"&Domino+");
-    else RemoveMenu(GetMenu(g_main), at, MF_BYPOSITION);
-    DrawMenuBar(g_main);
 }
 
 static bool IsLinkSubmenu(HMENU m) {
@@ -613,6 +605,8 @@ static bool IsLinkSubmenu(HMENU m) {
 
 static bool OnLinkMenu(UINT id) {
     if (id < linkmenu::ID_FIRST || id > linkmenu::ID_LAST) return false;
+    if (connect::OnMenu(id)) return true;
+    if (id == linkmenu::ID_START_FL) return startfl::Start(), true;
     linkmenu::Values v = LinkValues();
     if (linkmenu::Change(id, &v)) SetLinkValues(v);
     else if (id == linkmenu::ID_THIS_DOMINO) SetPluginDomino(!IsPluginDomino());
@@ -637,6 +631,14 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         FillLinkMenu();
         return 0;
     }
+    if (msg == WM_INITMENUPOPUP && (HMENU)wp == connect::g_menu) {
+        connect::Fill();
+        return 0;
+    }
+    if (msg == connect::g_message) {
+        connect::Asked();
+        return 0;
+    }
     if (msg == WM_INITMENUPOPUP && IsLinkSubmenu((HMENU)wp)) return 0;   // Domino would grey out what it doesn't know
     if (msg == WM_COMMAND && !lp && (OnMenu(LOWORD(wp)) || OnLinkMenu(LOWORD(wp)))) return 0;
     if (msg == kUseKeyboard) {
@@ -649,11 +651,8 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (IsWindowEnabled(w) && linkmenu::Unpack(wp, &v)) SetLinkValues(v);   // not while the Preferences are open
         return 0;
     }
-    if (msg == WM_WINDOWPOSCHANGED && !GetPropW(w, linkmenu::kShownProp) != (BarPosition(g_linkMenu) >= 0))
-        PostMessageA(w, kRefreshTitle, 0, 0);   // Domino went into a plugin window or came out
     if (msg == kRefreshTitle) {
         RefreshTitle();
-        RefreshLinkMenu();
         return 0;
     }
     if (msg == g_showMenu && IsWindowEnabled(w)) {
@@ -666,6 +665,7 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_DESTROY) {   // Domino ends: FL Studio gets its controllers back, unless FL Studio has crashed
         HWND host = (HWND)GetPropW(w, L"DominoWindowHost");
         if (CanReopen() && !g_fromFl.empty() && (!host || IsWindow(host))) LetGo(true);
+        connect::End(g_restart);
         StartAgain();
         g_main = nullptr;
     }
@@ -687,9 +687,11 @@ static void AddMenu() {   // from the message loop, once the main window is ther
     g_showMenu = RegisterWindowMessageW(L"DominoLinkControllerMenu");
     g_mainProc = (WNDPROC)SetWindowLongPtrA(g_main, GWLP_WNDPROC, (LONG_PTR)MainProc);
     AppendMenuA(GetMenu(g_main), MF_POPUP | MF_STRING, (UINT_PTR)g_menu, "MIDI &Controller");
+    AppendMenuW(GetMenu(g_main), MF_POPUP | MF_STRING, (UINT_PTR)g_linkMenu, L"&Domino+");
     SetPropW(g_main, L"DominoLinkControllerMenu", (HANDLE)1);   // tells the plugin that its button works
+    SetPropW(g_main, linkmenu::kOwnProp, (HANDLE)1);
     NoteSettings();
     RefreshTitle();
-    RefreshLinkMenu();
+    connect::Start();
     DrawMenuBar(g_main);
 }

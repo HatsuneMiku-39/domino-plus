@@ -63,7 +63,7 @@ static int TextWidth(Plugin* p, HWND c) {
     return s.cx;
 }
 
-// Domino Link menu | Open Domino, while it isn't in here | button and texts, when there is something to say
+// Domino+ menu | Open Domino, while it isn't in here | button and texts, when there is something to say
 static void LayoutBar(Plugin* p) {
     int x = 4;
     auto place = [&](HWND c, bool show, int w, bool text) {
@@ -233,7 +233,7 @@ static bool TakeIn(Plugin* p, HWND domino) {
     p->domino = domino;
     g_holder = p;
     SetPropW(domino, kHostProp, p->view);
-    SetPropW(domino, linkmenu::kShownProp, (HANDLE)1);   // the add-on hides its own Domino+ menu
+    SetPropW(domino, linkmenu::kShownProp, (HANDLE)1);   // Dominos up to 1.00 hide their Domino+ menu, it is in ours then
     SetWindowPos(domino, nullptr, 0, kBar, p->w, p->h - kBar, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     DWORD pid = 0;
     wchar_t exe[MAX_PATH];
@@ -388,9 +388,11 @@ static void ShowLinkMenu(Plugin* p) {
     linkmenu::Values v;
     HWND domino = p->domino ? p->domino : g_holder ? g_holder->domino : RunningDomino();
     if (p->addItems) p->addItems(p, m);
-    if (domino && linkmenu::Unpack((UINT_PTR)GetPropW(domino, linkmenu::kProp), &v)) linkmenu::Append(m, v);
-    else AppendMenuW(m, MF_STRING | MF_GRAYED, 0, domino ? L"Update Domino+ for more settings" : L"Open Domino for more settings");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (domino && !GetPropW(domino, linkmenu::kOwnProp)) {   // the others have all settings in their own menu bar
+        if (linkmenu::Unpack((UINT_PTR)GetPropW(domino, linkmenu::kProp), &v)) linkmenu::Append(m, v);
+        else AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"Update Domino+ for more settings");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(m, MF_STRING, ID_MAIN, p->domino ? L"Po&p Domino out" : domino ? L"&Put Domino in here" : L"O&pen Domino");
     AppendMenuW(m, MF_STRING, ID_LARGER, L"&Larger window");
     AppendMenuW(m, MF_STRING, ID_SMALLER, L"&Smaller window");

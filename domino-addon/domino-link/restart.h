@@ -5,7 +5,6 @@
 #pragma comment(lib, "shlwapi.lib")
 
 static UINT_PTR g_askTimer = 0;
-static bool g_restart = false;
 
 static bool OpenSong(char (&path)[MAX_PATH]) {         // the title only has its name: "Song [song.dms] - Domino"
     char title[600], name[MAX_PATH], ini[MAX_PATH];

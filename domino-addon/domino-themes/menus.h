@@ -172,7 +172,11 @@ static bool MenuBar(HWND w, UINT msg, LPARAM lp) {
         HDC dc = item->bar.dc;
         COLORREF back = ToColor(lit ? g_theme.selection : g_theme.panel);
         FillRect(dc, &item->draw.rcItem, MappedBrush(back));
-        MenuText(dc, text, item->draw.rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (state & ODS_NOACCEL ? DT_HIDEPREFIX : 0),
+        RECT r = item->draw.rcItem;
+        COLORREF dot;
+        MENUITEMINFOW i = {sizeof i, MIIM_DATA};
+        if (GetMenuItemInfoW(item->bar.menu, item->position, TRUE, &i) && DotOf(i.dwItemData, &dot)) r = DrawDot(dc, r, text, dot, back);
+        MenuText(dc, text, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | (state & ODS_NOACCEL ? DT_HIDEPREFIX : 0),
                  grey ? Mapped(COLOR_GRAYTEXT) : ToColor(g_theme.text), back);
         return true;
     }
