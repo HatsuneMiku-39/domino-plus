@@ -17,7 +17,7 @@ static bool ThemeFile(const char* name, char (&file)[MAX_PATH]) {
 
 namespace themewindow {
 static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // the first two stay as they are: changes go to a new theme
-enum { ID_THEME = 100, ID_USE, ID_SAVE_AS, ID_NAME, ID_MENUS, ID_COLOR = 200 };
+enum { ID_THEME = 100, ID_USE, ID_SAVE_AS, ID_NAME, ID_STANDARD, ID_COLOR = 200 };
 static const int kLongestName = 40;
 
 struct State {
@@ -44,11 +44,8 @@ static void ShowChoice(HWND w) {                       // the chosen theme, in t
     SetDlgItemTextA(w, ID_USE, g.use == g_running ? "&Use themes" : "&Use themes (after a restart)");
     EnableWindow(GetDlgItem(w, ID_THEME), g.use);
     EnableWindow(GetDlgItem(w, ID_SAVE_AS), g.use);
-    CheckDlgButton(w, ID_MENUS, g.theme.colorMenus ? BST_CHECKED : BST_UNCHECKED);
-    EnableWindow(GetDlgItem(w, ID_MENUS), g.use);
     for (int i = 0; i < _countof(kParts); i++) {
-        bool menu = kParts[i].color == &Theme::menu || kParts[i].color == &Theme::menuText;
-        EnableWindow(GetDlgItem(w, ID_COLOR + i), g.use && (g.theme.colorMenus || !menu));
+        EnableWindow(GetDlgItem(w, ID_COLOR + i), g.use);
         InvalidateRect(GetDlgItem(w, ID_COLOR + i), nullptr, FALSE);
     }
     if (g_running) UseTheme(g.theme, !g.use || g.name.empty());
@@ -95,16 +92,54 @@ static void Changed(HWND w) {
     ShowChoice(w);
 }
 
+// Windows' colour window with a button "Standard": the colour that Domino has without a theme.
+static bool g_standard;
+static UINT_PTR CALLBACK ColorProc(HWND w, UINT msg, WPARAM wp, LPARAM) {
+    if (msg == WM_INITDIALOG) {
+        HWND more = GetDlgItem(w, 719);                // "Define Custom Colors >>", never needed: they are always shown
+        RECT r;
+        GetWindowRect(more, &r);
+        MapWindowPoints(nullptr, w, (POINT*)&r, 2);
+        ShowWindow(more, SW_HIDE);
+        HWND b = CreateWindowExA(0, "BUTTON", "&Standard", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, r.left, r.top, r.right - r.left,
+                                 r.bottom - r.top, w, (HMENU)(INT_PTR)ID_STANDARD, (HINSTANCE)GetWindowLongPtrA(w, GWLP_HINSTANCE), nullptr);
+        SendMessageA(b, WM_SETFONT, SendMessageA(w, WM_GETFONT, 0, 0), FALSE);
+        SetWindowPos(b, more, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    if (msg != WM_COMMAND || LOWORD(wp) != ID_STANDARD) return 0;
+    g_standard = true;
+    PostMessageA(w, WM_COMMAND, IDCANCEL, 0);
+    return 1;
+}
+
+static void Readable(Theme& t) {                       // the menus just got a colour: keep their letters readable
+    auto away = [&](Pixel p) { return abs(Brightness(p) - Brightness(t.menu)); };
+    for (Pixel p : {t.text, NormalTheme().text, (Pixel)0xFFFFFF})
+        if (away(p) >= 110) {
+            t.menuText = p;
+            return;
+        }
+}
+
 static void PickColor(HWND w, int part) {
     static COLORREF own[16];
-    Pixel& color = g.theme.*kParts[part].color;
+    Pixel Theme::*what = kParts[part].color;
+    Pixel& color = g.theme.*what;
     CHOOSECOLORA c = {sizeof c};
     c.hwndOwner = w;
     c.rgbResult = ToColor(color);
     c.lpCustColors = own;
-    c.Flags = CC_RGBINIT | CC_FULLOPEN;
-    if (!ChooseColorA(&c)) return;
-    color = ToColor(c.rgbResult);
+    c.Flags = CC_RGBINIT | CC_FULLOPEN | CC_ENABLEHOOK;
+    c.lpfnHook = ColorProc;
+    g_standard = false;
+    if (!ChooseColorA(&c) && !g_standard) return;
+    bool plainMenus = !g.theme.colorMenus;
+    Pixel before = color, textBefore = g.theme.menuText;
+    color = g_standard ? NormalTheme().*what : ToColor(c.rgbResult);
+    if (what == &Theme::menu && g_standard) g.theme.menuText = NormalTheme().menuText;
+    else if (what == &Theme::menu && plainMenus) Readable(g.theme);
+    if (color == before && g.theme.menuText == textBefore) return;
+    CheckMenus(g.theme);
     g.theme.dark = Brightness(g.theme.background) < Brightness(g.theme.text);
     Greys(g.theme, g.theme.background);
     Changed(w);
@@ -122,7 +157,6 @@ static bool WriteTheme(HWND w, const char* name) {
         sprintf_s(value, "%06lX", g.theme.*p.color & 0xFFFFFF);
         ok = ok && WritePrivateProfileStringA("Theme", p.key, value, file);
     }
-    ok = ok && WritePrivateProfileStringA("Theme", "ColorMenus", g.theme.colorMenus ? "1" : "0", file);
     if (!ok) MessageBoxA(w, "The theme can't be saved in Domino's folder.", "Domino+", MB_ICONWARNING);
     return ok;
 }
@@ -221,7 +255,6 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             Add(w, "BUTTON", kParts[i].label, BS_OWNERDRAW | WS_TABSTOP, x, y, 22, 11, ID_COLOR + i);
             Add(w, "STATIC", kParts[i].label, SS_CENTERIMAGE, x + 27, y, 92, 11, -1);
         }
-        Add(w, "BUTTON", "Color the &menus", BS_AUTOCHECKBOX | WS_TABSTOP, 8 + 122, 30 + 15 * (rows - 1), 112, 11, ID_MENUS);   // under their colours
         Add(w, "BUTTON", "&Save as...", BS_PUSHBUTTON | WS_TABSTOP, 8, 187, 58, 14, ID_SAVE_AS);
         Add(w, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 138, 187, 50, 14, IDOK);
         Add(w, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 192, 187, 50, 14, IDCANCEL);
@@ -250,9 +283,6 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (id == ID_USE) {
         g.use = IsDlgButtonChecked(w, ID_USE) == BST_CHECKED;
         ShowChoice(w);
-    } else if (id == ID_MENUS) {
-        g.theme.colorMenus = IsDlgButtonChecked(w, ID_MENUS) == BST_CHECKED;
-        Changed(w);
     } else if (id == ID_SAVE_AS) {
         SaveAs(w);
     } else if (id == IDOK) {
