@@ -98,6 +98,9 @@ static void* PatchImport(const char* dll, const char* func, void* hook) {
     return orig;
 }
 
+// The colours of an open menu and of the menu bar. lit: under the mouse.
+struct MenuColors { COLORREF back, text, lit, grey, line, bar, barText, barLit, barGrey; };
+
 // ------------------------------------------------------------- what Domino Link tells Domino Live --
 // "Domino Link.dll" exports DominoLinkGet for it. Domino Link itself knows nothing about live sync.
 struct DominoLinkApi {

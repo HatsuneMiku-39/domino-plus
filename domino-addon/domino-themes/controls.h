@@ -5,8 +5,7 @@ enum Kind {
     kOwn,         // Domino's own window or a dialog: its background and the colours it gives to its controls
     kRedraw,      // painted into a picture and recoloured
     kPlain,       // text fields and lists: they ask for their colours
-    kTree,
-    kMenu
+    kTree
 };
 
 struct Themed {
@@ -49,10 +48,6 @@ static bool KindOf(HWND w, Kind* kind) {
     HWND parent = GetAncestor(w, GA_PARENT);
     bool ours = instance == GetModuleHandleA(nullptr) || instance == GetModuleHandleA("Domino Link.dll") ||
                 g_windows.count(parent) || !_stricmp(cls, "ComboLBox");
-    if (!strcmp(cls, "#32768")) {
-        *kind = kMenu;
-        return true;
-    }
     if (!ours) return false;                           // e.g. Windows' own "Open" window
     for (auto& k : kKnown)
         if (!_stricmp(cls, k.cls)) {
@@ -130,17 +125,6 @@ static void PaintBorder(HWND w) {
     ReleaseDC(w, dc);
 }
 
-static void MenuBorder(HWND w, HDC dc) {
-    RECT r;
-    GetWindowRect(w, &r);
-    OffsetRect(&r, -r.left, -r.top);
-    Frame(dc, r, Mapped(COLOR_3DSHADOW));
-    for (int i = 0; i < 2; i++) {
-        InflateRect(&r, -1, -1);
-        Frame(dc, r, g_theme.dark ? RGB(43, 43, 43) : ToColor(g_theme.panel));   // the colour of Windows' dark menus
-    }
-}
-
 // Windows' controls get the marked copies of their icons.
 static bool Icons(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LRESULT* done) {
     if (t.kind != kRedraw || (msg < WM_USER && msg != BM_SETIMAGE && msg != STM_SETICON && msg != STM_SETIMAGE)) return false;
@@ -167,6 +151,8 @@ static bool Icons(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LRESU
 
 static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp);
 static bool MenuBar(HWND w, UINT msg, LPARAM lp);      // menus.h
+static void PrepareMenu(HMENU menu);
+static bool OpenMenu(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LRESULT* done);
 static void MenuBarLine(HWND w);
 
 static LRESULT CALLBACK ThemedProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -182,6 +168,7 @@ static LRESULT CALLBACK ThemedProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 
 static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (g_normal) return Old(t, w, msg, wp, lp);
+    if (LRESULT done = 0; OpenMenu(t, w, msg, wp, lp, &done)) return done;
     switch (msg) {
         case WM_PAINT:
             if (t.kind != kRedraw || wp) break;
@@ -212,13 +199,6 @@ static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return done;
         }
         case WM_NCPAINT: {
-            if (t.kind == kMenu) {
-                LRESULT done = Old(t, w, msg, wp, lp);
-                HDC dc = GetWindowDC(w);
-                MenuBorder(w, dc);
-                ReleaseDC(w, dc);
-                return done;
-            }
             LRESULT done = Old(t, w, msg, wp, lp);
             PaintBorder(w);
             MenuBarLine(w);
@@ -235,11 +215,6 @@ static LRESULT Themes(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                     if (auto list = (HIMAGELIST)Old(t, w, LVM_GETIMAGELIST, i, 0); list && OriginalList(list) != list)
                         Old(t, w, LVM_SETIMAGELIST, i, (LPARAM)OriginalList(list));
             break;
-        case WM_PRINT: {
-            LRESULT done = Old(t, w, msg, wp, lp);
-            if (t.kind == kMenu) MenuBorder(w, (HDC)wp);
-            return done;
-        }
         // Some controls draw at once here, without WM_PAINT.
         case WM_SETTEXT: case WM_ENABLE: case WM_SETFOCUS: case WM_KILLFOCUS: case WM_LBUTTONDOWN: case WM_LBUTTONUP:
         case WM_LBUTTONDBLCLK: case WM_KEYDOWN: case WM_KEYUP: case WM_CAPTURECHANGED: case WM_UPDATEUISTATE:
@@ -327,5 +302,6 @@ static void AddTheme(HWND w) {
 static LRESULT CALLBACK WindowMade(int code, WPARAM wp, LPARAM lp) {
     auto m = (CWPRETSTRUCT*)lp;
     if (code == HC_ACTION && m->message == WM_CREATE && m->lResult != -1) AddTheme(m->hwnd);
+    if (code == HC_ACTION && m->message == WM_INITMENUPOPUP && !HIWORD(m->lParam) && g_windows.count(m->hwnd)) PrepareMenu((HMENU)m->wParam);   // not of a title bar
     return CallNextHookEx(g_hook, code, wp, lp);
 }

@@ -3,7 +3,7 @@
 // Domino draws everything in its normal colours. This add-on shows it in the colours of the chosen theme:
 //   * Domino's own windows: what they paint goes into a picture first, which is recoloured and then shown.
 //   * Windows' buttons, lists, toolbars and tabs in Domino: the same, or their own colour settings.
-//   * Menus and title bars: Windows' dark mode.
+//   * Menus: their own colours, or left as they are. Title bars: Windows' dark mode.
 // A theme is a small file in the "themes" folder next to Domino.exe. With "Normal" all of this
 // is ready but passes everything on unchanged, so that a theme can be chosen without starting Domino again.
 // With "Use themes" off it does nothing at all.
@@ -35,8 +35,16 @@ static void UseTheme(const Theme& theme, bool normal) {
     for (int y = 0; y < 256; y++)
         g_titles.grey[y] = y > (int)kPanelGrey ? Mix(theme.panel, theme.text, y - kPanelGrey, 255 - kPanelGrey)
                                                : Mix(theme.background, theme.panel, max(0, y - 0x80), kPanelGrey - 0x80);
+    g_menus = g_menuLit = theme;
+    g_menus.text = g_menuLit.text = theme.menuText;
+    g_menus.panel = theme.menu;
+    g_menuLit.panel = theme.selection;
+    Greys(g_menus, theme.menu);
+    Greys(g_menuLit, theme.selection);
     g_themeNumber++;
     MenuMode();
+    if (normal || !theme.colorMenus)
+        for (HMENU m : std::set<HMENU>(g_backs)) MenuBack(m, false);
     std::vector<HWND> all;
     for (auto& w : g_windows) all.push_back(w.first);
     for (HWND w : all) {

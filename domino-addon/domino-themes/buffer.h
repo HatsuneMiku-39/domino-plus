@@ -9,6 +9,9 @@ static bool g_normal = true;                           // no theme chosen: Domin
 static Theme g_controls;                               // the same for controls: white is Field
 static Theme g_titles;                                 // and for titles: white letters on grey
 static Theme g_tabs;                                   // and for tabs, where Domino mixes white and grey dots
+static Theme g_menus, g_menuLit;                       // for the entries of an open menu, g_menuLit: under the mouse
+static thread_local bool t_asAlways = false;           // Domino draws something that no theme changes
+static bool Coloring() { return !g_normal && !t_asAlways; }
 
 static const Pixel kUntouched = 0x7B31C5E9;            // nothing was drawn on this pixel
 static const Pixel kDone = 0xFE000000;                 // this pixel has its final colour. Icons get this mark too: icons.h
@@ -55,7 +58,7 @@ static std::vector<char> Filled(const Pixel* p, int stride, int w, int h, bool (
 static bool Highlight(Pixel p) { return (p & 0xFFFFFF) == ToColor(GetSysColor(COLOR_HIGHLIGHT)); }
 
 static bool OnScreen(HDC dc) { return GetObjectType(dc) == OBJ_DC; }   // not a picture in memory
-static bool Recolored(HDC dc) { return !g_normal && OnScreen(dc); }
+static bool Recolored(HDC dc) { return Coloring() && OnScreen(dc); }
 
 class Buffer {
 public:

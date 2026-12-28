@@ -13,7 +13,8 @@ typedef DWORD Pixel;                                   // 0x00RRGGBB, as in a bi
 
 struct Theme {
     Pixel text, background, panel, field, panelLine, rows, rowLine, grid, barLine, ruler, rulerText, playLine, notes, selectedNote,
-        selection, whiteKeys, blackKeys;
+        selection, whiteKeys, blackKeys, menu, menuText;
+    bool colorMenus;                                   // false: menus look like Windows' own
     bool dark;
     Pixel grey[256];                                   // what a grey becomes
 };
@@ -37,7 +38,9 @@ static const Part kParts[] = {
     {"Notes", "Notes", &Theme::notes},
     {"SelectedNote", "Selected notes", &Theme::selectedNote},
     {"WhiteKeys", "White keys", &Theme::whiteKeys},
-    {"BlackKeys", "Black keys", &Theme::blackKeys}};
+    {"BlackKeys", "Black keys", &Theme::blackKeys},
+    {"Menu", "Menus", &Theme::menu},
+    {"MenuText", "Text in menus", &Theme::menuText}};
 
 static const Pixel kNoteBlue = 0x3D80DF;               // Domino's loudest note
 static const Pixel kPanelGrey = 0xF0, kLineGrey = 0xA0;   // Domino's toolbars, and lines and greyed-out text on them
@@ -66,7 +69,7 @@ static bool ReadColor(const char* file, const char* key, Pixel* color) {   // "1
 
 static Theme NormalTheme() {
     Theme t = {};
-    t.panel = t.ruler = 0xF0F0F0;
+    t.panel = t.ruler = t.menu = 0xF0F0F0;
     t.panelLine = 0xA0A0A0;
     t.field = t.background = t.whiteKeys = 0xFFFFFF;
     t.rows = 0xEDF3FE;
@@ -102,6 +105,9 @@ static bool ReadTheme(const char* file, Theme* theme) {   // only Text and Backg
     read("BlackKeys", &t.blackKeys, 0x000000);
     read("Selection", &t.selection, 0x2F6DB5);
     read("SelectedNote", &t.selectedNote, 0xFFA940);
+    read("Menu", &t.menu, t.panel);
+    read("MenuText", &t.menuText, t.text);
+    t.colorMenus = GetPrivateProfileIntA("Theme", "ColorMenus", 1, file) != 0;
     t.dark = Brightness(t.background) < Brightness(t.text);
     Greys(t, t.background);
     *theme = t;

@@ -1,10 +1,119 @@
-// The menu bar is drawn here, the menus by Windows in its dark mode.
+// The menu bar and open menus. Domino draws most of its menus itself, the rest is drawn in menu_items.h. Only the menu of
+// a window's title bar is Windows' own, in its dark mode.
 #pragma once
 
-// What Windows sends while it draws a menu bar. Not documented, but the same since Windows Vista.
-struct BarMenu { HMENU menu; HDC dc; DWORD flags; };
-struct BarItem { DRAWITEMSTRUCT draw; BarMenu bar; int position; };
-static const UINT kDrawBar = 0x91, kDrawBarItem = 0x92;
+static const int g_percent = 100;                      // a larger Domino: "Domino Size.dll" does all of it
+static int Real(int n) { return n; }
+static int RealDown(int n) { return n; }
+
+static bool ThemeColors(MenuColors* c) {
+    if (g_normal) return false;
+    const Theme& t = g_menus;
+    *c = {ToColor(t.menu), ToColor(t.menuText), ToColor(t.selection), ToColor(t.grey[0x6D]), ToColor(t.grey[0xD7]),
+          ToColor(g_theme.panel), ToColor(g_theme.text), ToColor(g_theme.selection), Mapped(COLOR_GRAYTEXT)};
+    if (g_theme.colorMenus) return true;
+    c->back = RGB(242, 242, 242), c->text = GetSysColor(COLOR_MENUTEXT), c->lit = RGB(145, 201, 247);
+    c->grey = GetSysColor(COLOR_GRAYTEXT), c->line = RGB(215, 215, 215);
+    return true;
+}
+#include "../common/menu_items.h"
+
+static bool SizeIsOn() {
+    static HMODULE m = GetModuleHandleA("Domino Size.dll");
+    static auto on = m ? (bool (*)())GetProcAddress(m, "DominoSizeOn") : nullptr;
+    return on && on();
+}
+
+// The space around the entries, and the background.
+static std::set<HMENU> g_backs;                        // menus with our colour
+static void MenuBack(HMENU menu, bool ours) {
+    static HBRUSH brush = nullptr;
+    static COLORREF color = 0;
+    if (!ours && !g_backs.count(menu)) return;
+    if (ours && (!brush || color != ToColor(g_theme.menu))) {   // a menu may still have the old one: it gets the new one when it opens
+        if (brush) for (HMENU m : std::set<HMENU>(g_backs)) if (m != menu) MenuBack(m, false);
+        if (brush) DeleteObject(brush);
+        brush = CreateSolidBrush(color = ToColor(g_theme.menu));
+    }
+    MENUINFO info = {sizeof info, MIM_BACKGROUND};
+    info.hbrBack = ours ? brush : nullptr;
+    if (IsMenu(menu)) SetMenuInfo(menu, &info);
+    if (ours) g_backs.insert(menu);
+    else g_backs.erase(menu);
+}
+
+// Behind a tick Windows draws light blue. Icons are marked, so they aren't changed.
+static void TickBack(Pixel* p, int stride, int w, int h, const Theme& t, Pixel back) {
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            Pixel& c = p[(size_t)y * stride + x];
+            if (!Done(c) && c != kUntouched && Colorfulness(c & 0xFFFFFF) >= 30) c = Mix(t.menuText, back, min(190, Brightness(c & 0xFFFFFF)), 190) | kDone;
+        }
+}
+
+static LRESULT DrawDominos(const Themed& t, HWND w, WPARAM wp, const DRAWITEMSTRUCT& from) {
+    DRAWITEMSTRUCT d = from;
+    Buffer b;
+    if (!g_theme.colorMenus || !b.Begin(d.hDC, d.rcItem)) {
+        t_asAlways = true;
+        LRESULT done = Old(t, w, WM_DRAWITEM, wp, (LPARAM)&d);
+        t_asAlways = false;
+        return done;
+    }
+    bool lit = (d.itemState & ODS_SELECTED) && !(d.itemState & (ODS_GRAYED | ODS_DISABLED));
+    b.theme = lit ? &g_menuLit : &g_menus;
+    HFONT grey = nullptr;                              // letters with coloured edges can't be recoloured well
+    LOGFONTW f;
+    if (GetObjectW(GetCurrentObject(b.dc, OBJ_FONT), sizeof f, &f)) {
+        f.lfQuality = ANTIALIASED_QUALITY;
+        SelectObject(b.dc, grey = CreateFontIndirectW(&f));
+    }
+    d.hDC = b.dc;
+    d.itemState &= ~ODS_SELECTED;                      // the colour under the mouse is ours
+    d.itemAction = ODA_DRAWENTIRE;
+    LRESULT done = Old(t, w, WM_DRAWITEM, wp, (LPARAM)&d);
+    if (grey) {
+        SelectObject(b.dc, GetStockObject(SYSTEM_FONT));
+        DeleteObject(grey);
+    }
+    Pixel back = lit ? Mix(g_theme.selection, g_theme.menuText, 1, 4) : g_theme.selection;
+    b.Area(d.rcItem, [&](Pixel* p, int stride, int pw, int ph) { TickBack(p, stride, pw, ph, g_theme, back); });
+    b.End();
+    if (!SizeIsOn()) FinishItem(&from);                // else "Domino Size.dll" does it
+    return done;
+}
+
+static void PrepareMenu(HMENU menu) {                  // it opens now; Domino or Domino Link has set its entries up
+    if (g_normal) return;
+    if (g_theme.colorMenus && !SizeIsOn()) MenuOpens(menu);
+    MenuBack(menu, g_theme.colorMenus);
+}
+
+static bool OpenMenu(const Themed& t, HWND w, UINT msg, WPARAM wp, LPARAM lp, LRESULT* done) {
+    switch (msg) {
+        case WM_UNINITMENUPOPUP:
+            MenuCloses((HMENU)wp);
+            return false;
+        case WM_MEASUREITEM: {
+            auto m = (MEASUREITEMSTRUCT*)lp;
+            Item* i = m->CtlType == ODT_MENU ? Known(m->itemData) : nullptr;
+            if (i) MeasureItem(m, *i);
+            return i != nullptr && (*done = TRUE);
+        }
+        case WM_DRAWITEM: {
+            auto d = (DRAWITEMSTRUCT*)lp;
+            if (d->CtlType != ODT_MENU) return false;
+            Item* i = Known(d->itemData);
+            if (i) DrawItem(d, *i);
+            *done = i ? TRUE : DrawDominos(t, w, wp, *d);
+            return true;
+        }
+        case WM_MENUCHAR:
+            *done = LetterInMenu((wchar_t)LOWORD(wp), (HMENU)lp);
+            return *done != 0;
+    }
+    return false;
+}
 
 static bool BarRect(HWND w, RECT* r) {                 // in the window
     MENUBARINFO info = {sizeof info};
@@ -51,7 +160,7 @@ static void MenuBarLine(HWND w) {                      // Windows draws a bright
 
 static void MenuMode() {                               // Windows' own menus: dark, or as always
     static bool isDark = false;
-    bool dark = !g_normal && g_theme.dark;
+    bool dark = !g_normal && g_theme.dark && g_theme.colorMenus;
     typedef int(WINAPI* AppModeFn)(int);
     typedef LONG(WINAPI* VersionFn)(OSVERSIONINFOW*);
     static HMODULE ux = LoadLibraryA("uxtheme.dll");

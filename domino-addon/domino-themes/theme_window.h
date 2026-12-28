@@ -17,7 +17,7 @@ static bool ThemeFile(const char* name, char (&file)[MAX_PATH]) {
 
 namespace themewindow {
 static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // the first two stay as they are: changes go to a new theme
-enum { ID_THEME = 100, ID_USE, ID_SAVE_AS, ID_NAME, ID_COLOR = 200 };
+enum { ID_THEME = 100, ID_USE, ID_SAVE_AS, ID_NAME, ID_MENUS, ID_COLOR = 200 };
 static const int kLongestName = 40;
 
 struct State {
@@ -44,8 +44,11 @@ static void ShowChoice(HWND w) {                       // the chosen theme, in t
     SetDlgItemTextA(w, ID_USE, g.use == g_running ? "&Use themes" : "&Use themes (after a restart)");
     EnableWindow(GetDlgItem(w, ID_THEME), g.use);
     EnableWindow(GetDlgItem(w, ID_SAVE_AS), g.use);
+    CheckDlgButton(w, ID_MENUS, g.theme.colorMenus ? BST_CHECKED : BST_UNCHECKED);
+    EnableWindow(GetDlgItem(w, ID_MENUS), g.use);
     for (int i = 0; i < _countof(kParts); i++) {
-        EnableWindow(GetDlgItem(w, ID_COLOR + i), g.use);
+        bool menu = kParts[i].color == &Theme::menu || kParts[i].color == &Theme::menuText;
+        EnableWindow(GetDlgItem(w, ID_COLOR + i), g.use && (g.theme.colorMenus || !menu));
         InvalidateRect(GetDlgItem(w, ID_COLOR + i), nullptr, FALSE);
     }
     if (g_running) UseTheme(g.theme, !g.use || g.name.empty());
@@ -83,6 +86,15 @@ static std::string FreeName() {                        // My theme, My theme 2, 
     return name;
 }
 
+static void Changed(HWND w) {
+    g.changed = true;
+    if (g.name.empty() || g.name == kDark) {
+        g.name = FreeName();
+        FillThemes(w);
+    }
+    ShowChoice(w);
+}
+
 static void PickColor(HWND w, int part) {
     static COLORREF own[16];
     Pixel& color = g.theme.*kParts[part].color;
@@ -95,12 +107,7 @@ static void PickColor(HWND w, int part) {
     color = ToColor(c.rgbResult);
     g.theme.dark = Brightness(g.theme.background) < Brightness(g.theme.text);
     Greys(g.theme, g.theme.background);
-    g.changed = true;
-    if (g.name.empty() || g.name == kDark) {
-        g.name = FreeName();
-        FillThemes(w);
-    }
-    ShowChoice(w);
+    Changed(w);
 }
 
 static bool WriteTheme(HWND w, const char* name) {
@@ -115,6 +122,7 @@ static bool WriteTheme(HWND w, const char* name) {
         sprintf_s(value, "%06lX", g.theme.*p.color & 0xFFFFFF);
         ok = ok && WritePrivateProfileStringA("Theme", p.key, value, file);
     }
+    ok = ok && WritePrivateProfileStringA("Theme", "ColorMenus", g.theme.colorMenus ? "1" : "0", file);
     if (!ok) MessageBoxA(w, "The theme can't be saved in Domino's folder.", "Domino+", MB_ICONWARNING);
     return ok;
 }
@@ -213,9 +221,10 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             Add(w, "BUTTON", kParts[i].label, BS_OWNERDRAW | WS_TABSTOP, x, y, 22, 11, ID_COLOR + i);
             Add(w, "STATIC", kParts[i].label, SS_CENTERIMAGE, x + 27, y, 92, 11, -1);
         }
-        Add(w, "BUTTON", "&Save as...", BS_PUSHBUTTON | WS_TABSTOP, 8, 172, 58, 14, ID_SAVE_AS);
-        Add(w, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 138, 172, 50, 14, IDOK);
-        Add(w, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 192, 172, 50, 14, IDCANCEL);
+        Add(w, "BUTTON", "Color the &menus", BS_AUTOCHECKBOX | WS_TABSTOP, 8 + 122, 30 + 15 * (rows - 1), 112, 11, ID_MENUS);   // under their colours
+        Add(w, "BUTTON", "&Save as...", BS_PUSHBUTTON | WS_TABSTOP, 8, 187, 58, 14, ID_SAVE_AS);
+        Add(w, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 138, 187, 50, 14, IDOK);
+        Add(w, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 192, 187, 50, 14, IDCANCEL);
         FillThemes(w);
         ShowChoice(w);
         return TRUE;
@@ -241,6 +250,9 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (id == ID_USE) {
         g.use = IsDlgButtonChecked(w, ID_USE) == BST_CHECKED;
         ShowChoice(w);
+    } else if (id == ID_MENUS) {
+        g.theme.colorMenus = IsDlgButtonChecked(w, ID_MENUS) == BST_CHECKED;
+        Changed(w);
     } else if (id == ID_SAVE_AS) {
         SaveAs(w);
     } else if (id == IDOK) {
@@ -264,7 +276,7 @@ extern "C" __declspec(dllexport) void DominoThemesWindow(HWND owner, const char*
     g.use = GetPrivateProfileIntA("Look", "Themes", 1, ini) != 0;
     g.theme = NormalTheme();
     if (name[0] && ThemeFile(name, file) && ReadTheme(file, &g.theme)) g.name = name;
-    Open(owner, L"Theme", 250, 194, Proc, 0);
+    Open(owner, L"Theme", 250, 209, Proc, 0);
 }
 
 // 0, or what a restart is needed for: 1 = to turn themes on, 2 = off.
