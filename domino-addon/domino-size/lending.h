@@ -163,10 +163,13 @@ static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& pic
     if (g_percent % 100 == 0 || (changed.left > 0 && changed.top > 0)) return;
     if (Window* win = Find(root); !win || win->box) return;   // Windows draws around the parts of a message box
     POINT o = Origin(root);
-    auto strips = [&](HDC dc, const RECT& n, const RECT& r, int realW, int realH) {
+    auto strips = [&](HDC dc, const RECT& n, const RECT& r, int realW, int realH, RECT inner) {
         int x = n.left - o.x, y = n.top - o.y, width = max(1L, n.right - n.left), height = max(1L, n.bottom - n.top);
+        OffsetRect(&inner, -n.left, -n.top);
+        t_inner = inner;
         if (r.top > 0 && r.top * g_percent % 100) Show(dc, picture, x, y, width, height, {r.left - 1, r.top - 1, r.right, r.top}, realW, realH);
         if (r.left > 0 && r.left * g_percent % 100) Show(dc, picture, x, y, width, height, {r.left - 1, r.top - 1, r.left, r.bottom}, realW, realH);
+        t_inner = {};
     };
     RECT n = NormalWindow(w), in = Inside(w), r = changed, a, c;
     OffsetRect(&r, in.left - n.left, in.top - n.top);
@@ -176,7 +179,7 @@ static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& pic
     if (IsPart(w) && (in.left != n.left || in.top != n.top)) {   // its border
         HDC dc = GetWindowDC(w);
         ExcludeClipRect(dc, c.left - a.left, c.top - a.top, c.right - a.left, c.bottom - a.top);
-        strips(dc, n, r, a.right - a.left, a.bottom - a.top);
+        strips(dc, n, r, a.right - a.left, a.bottom - a.top, in);
         ReleaseDC(w, dc);
     }
     if (!IsPart(w) || (r.left > 0 && r.top > 0)) return;
@@ -185,7 +188,7 @@ static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& pic
     OffsetRect(&r, n.left - around.left, n.top - around.top);
     GetClientRect(parent, &c);
     HDC dc = GetDCEx(parent, nullptr, DCX_CACHE | DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS);
-    strips(dc, around, r, c.right, c.bottom);
+    strips(dc, around, r, c.right, c.bottom, n);
     ReleaseDC(parent, dc);
     ShowEdges(parent, r, root, picture);
 }

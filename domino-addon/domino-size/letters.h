@@ -1,5 +1,6 @@
 // Letters. Enlarged ones would be blurry, so the add-on remembers which letters Domino draws and where. When a picture
 // is shown larger, every letter that is still in it, dot by dot, is taken out and drawn again with a larger font.
+// Letters made of whole dots stay like that: at 200 % each dot becomes 2 x 2, in between a real pixel size is used.
 #pragma once
 #include <string>
 #include <unordered_set>
@@ -17,6 +18,9 @@ struct Font {
     bool plain;                                        // Domino's pictures with 256 colours don't have smooth letters
     HFONT low, high;
     int base, highBase, height;                        // from the top to the line the letters stand on
+    int tall = 0, highTall = 0;                        // a zero, above that line
+    bool dots = false;                                 // letters of whole dots
+    int times = 1;                                     // each dot of the larger one is shown this often
     std::unordered_map<int, Glyph> glyphs;
 };
 struct Letter {
@@ -71,6 +75,55 @@ static Shape DrawShape(HFONT font, int code, int width, int height) {
     return s;
 }
 
+static const wchar_t kSample[] = L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+struct Size { int height, base, width; bool scalable; };
+static Size SizeOf(HFONT font) {
+    HDC dc = ScratchDC();
+    HGDIOBJ old = SelectObject(dc, font);
+    TEXTMETRICW m;
+    SIZE s;
+    GetTextMetricsW(dc, &m);
+    GetTextExtentPoint32W(dc, kSample, _countof(kSample) - 1, &s);
+    SelectObject(dc, old);
+    return {m.tmHeight, m.tmAscent, s.cx, (m.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)) != 0};
+}
+static bool WholeDots(HFONT font) {                    // no smooth edges
+    for (wchar_t c : {L'a', L'e', L'S', L'8'})
+        for (Pixel p : DrawShape(font, c, 60, 60).dots) if (p && p != 0xFFFFFF) return false;
+    return true;
+}
+
+// The best font of whole dots for the larger letters. Many old fonts have some sizes that were drawn dot by dot; Windows
+// uses those even if it is asked for smooth letters.
+static HFONT PixelFont(const LOGFONTW& is, const Size& low, int* times) {
+    if (g_percent % 100 == 0) {
+        *times = g_percent / 100;
+        return CreateFontIndirectW(&is);
+    }
+    LOGFONTW lf = is;
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    HFONT f = CreateFontIndirectW(&lf), best = nullptr;
+    int least = 160, want = low.height * g_percent;    // in 1/10 %: another size would look wrong
+    BYTE quality = !low.scalable ? PROOF_QUALITY : WholeDots(f) ? CLEARTYPE_QUALITY : NONANTIALIASED_QUALITY;   // PROOF: isn't stretched
+    DeleteObject(f);
+    for (const wchar_t* face : {is.lfFaceName, low.scalable ? nullptr : L"MS Sans Serif"})
+        for (int k = 1; face && k <= 2; k++)
+            for (int h = max(8, want / 100 / k - 5); h <= want / 100 / k + 3; h++) {
+                lf.lfHeight = h;                       // of the whole line
+                lf.lfWidth = 0;
+                lf.lfQuality = quality;
+                wcscpy_s(lf.lfFaceName, face);
+                f = CreateFontIndirectW(&lf);
+                Size s = SizeOf(f);
+                int wide = MulDiv(s.width * k, 100000, low.width * g_percent), off = abs(MulDiv(s.height * k, 100000, want) - 1000) + (wide < 1000 ? (1000 - wide) / 2 : wide - 1000) + (k - 1) * 10;
+                if (off < least && wide <= 1045 && WholeDots(f)) {
+                    if (best) DeleteObject(best);
+                    best = f, least = off, *times = k;
+                } else DeleteObject(f);
+            }
+    return best;
+}
+
 static int g_tallest = 0;
 static Font* FontFor(const LOGFONTW& is, bool plain) {
     for (Font* f : g_fonts) if (f->plain == plain && !memcmp(&f->is, &is, offsetof(LOGFONTW, lfFaceName)) && !wcscmp(f->is.lfFaceName, is.lfFaceName)) return f->low ? f : nullptr;
@@ -80,33 +133,46 @@ static Font* FontFor(const LOGFONTW& is, bool plain) {
     LOGFONTW lf = is;
     if (plain) lf.lfQuality = NONANTIALIASED_QUALITY;
     HFONT low = CreateFontIndirectW(&lf);
-    HDC dc = ScratchDC();
-    HGDIOBJ old = SelectObject(dc, low);
-    TEXTMETRICW m;
-    GetTextMetricsW(dc, &m);
-    f->base = m.tmAscent;
-    f->height = m.tmHeight;
+    Size s = SizeOf(low);
+    f->base = s.base;
+    f->height = s.height;
     g_tallest = max(g_tallest, f->height + 2);
-    static const wchar_t kSample[] = L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    SIZE room, wide;
-    GetTextExtentPoint32W(dc, kSample, _countof(kSample) - 1, &room);
-    lf = is;
-    lf.lfHeight = -MulDiv(m.tmHeight - m.tmInternalLeading, g_percent, 100);
-    lf.lfWidth = is.lfWidth ? MulDiv(is.lfWidth, g_percent, 100) : 0;
-    if (!(m.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR))) wcscpy_s(lf.lfFaceName, L"Microsoft Sans Serif");   // the old one only has a few sizes
-    f->high = CreateFontIndirectW(&lf);
-    SelectObject(dc, f->high);
-    for (int i = 0; i < 2 && GetTextExtentPoint32W(dc, kSample, _countof(kSample) - 1, &wide) && wide.cx * 100 > room.cx * (g_percent + 3); i++) {
-        lf.lfHeight++;                                 // too wide: a little smaller
+    f->dots = plain || WholeDots(low);
+    if (f->dots) f->high = PixelFont(lf, s, &f->times);
+    if (!f->high) {
+        HDC dc = ScratchDC();
+        HGDIOBJ old = SelectObject(dc, low);
+        TEXTMETRICW m;
+        GetTextMetricsW(dc, &m);
         SelectObject(dc, old);
-        DeleteObject(f->high);
-        SelectObject(dc, f->high = CreateFontIndirectW(&lf));
+        lf.lfHeight = -MulDiv(m.tmHeight - m.tmInternalLeading, g_percent, 100);
+        lf.lfWidth = is.lfWidth ? MulDiv(is.lfWidth, g_percent, 100) : 0;
+        if (f->dots) lf.lfQuality = NONANTIALIASED_QUALITY;
+        if (!s.scalable) wcscpy_s(lf.lfFaceName, L"Microsoft Sans Serif");   // the old one only has a few sizes
+        f->high = CreateFontIndirectW(&lf);
+        for (int i = 0; i < 2 && SizeOf(f->high).width * 100 > s.width * (g_percent + 3); i++) {
+            lf.lfHeight++;                             // too wide: a little smaller
+            DeleteObject(f->high);
+            f->high = CreateFontIndirectW(&lf);
+        }
     }
-    GetTextMetricsW(dc, &m);
-    f->highBase = m.tmAscent;
-    SelectObject(dc, old);
+    int base = SizeOf(f->high).base;
+    f->highBase = base * f->times;
+    f->tall = s.base - DrawShape(low, L'0', 60, s.height).y;
+    f->highTall = (base - DrawShape(f->high, L'0', 60, base).y) * f->times;
     f->low = low;
     return f;
+}
+
+// Each dot of a letter n x n times.
+static Shape Larger(const Shape& s, int n) {
+    if (n == 1) return s;
+    Shape o;
+    o.x = s.x * n, o.y = s.y * n, o.w = s.w * n, o.h = s.h * n;
+    o.dots.resize((size_t)o.w * o.h);
+    for (int y = 0; y < o.h; y++)
+        for (int x = 0; x < o.w; x++) o.dots[(size_t)y * o.w + x] = s.dots[(size_t)(y / n) * s.w + x / n];
+    return o;
 }
 
 static const Glyph* GlyphFor(Font* f, int code) {
@@ -124,8 +190,8 @@ static const Glyph* GlyphFor(Font* f, int code) {
     else GetTextExtentPoint32W(dc, &c, 1, &high);
     SelectObject(dc, old);
     g.low = DrawShape(f->low, code, low.cx, low.cy);
-    g.high = DrawShape(f->high, code, high.cx, high.cy);
-    g.width = high.cx;
+    g.high = Larger(DrawShape(f->high, code, high.cx, high.cy), f->times);
+    g.width = high.cx * f->times;
     return &(f->glyphs[code] = std::move(g));
 }
 
@@ -219,6 +285,7 @@ static void Wrote(HDC dc, int x, int y, UINT options, const RECT* clip, const wc
         int end = i, room = 0, width = 0, after = 0, word = x;
         while (end < n && !glyph(end)->low.dots.empty() && dx[end] <= 3 * f->height) room += dx[end], width += glyph(end)->width, end++;
         room = MulDiv(room, g_percent, 100);
+        if (f->dots) room = max(room, min(width, room + f->height * g_percent / 500));   // better a little wider than touching letters
         for (; i < end; i++) {
             const Glyph* g = glyph(i);
             Letter l = {x, y, word, width ? MulDiv(after, room, width) : 0, f, g, visible, color};
@@ -381,11 +448,17 @@ static void PutIn(Pixel* out, int n, int m, int x0, int y0, int ox, int oy) {
     for (auto& f : t_found) {
         const Letter& l = *f.l;
         const Shape& s = l.glyph->high;
-        int x = round(l.word - ox) + l.after + s.x - x0, y = round(l.y + l.font->base - oy) - l.font->highBase + s.y - y0;
         RECT c = {l.clip.left - ox, l.clip.top - oy, l.clip.right - ox, l.clip.bottom - oy};
+        if (c.left >= t_inner.left && c.top >= t_inner.top && c.right <= t_inner.right && c.bottom <= t_inner.bottom) continue;
+        int stand = l.y + l.font->base - oy, line = round(stand), top = c.top;
         c = RealArea(c);
-        int left = max(0L, c.left - x0), top = max(0L, c.top - y0), right = min((LONG)n, c.right - x0), bottom = min((LONG)m, c.bottom - y0);
-        for (int j = max(0, top - y); j < s.h && y + j < bottom; j++)
+        if (l.font->dots) {                            // not into what is below, but whole if it was whole
+            line = RealDown(stand);
+            if (stand - l.font->tall >= top) line += max(0, min((int)c.top - (line - l.font->highTall), (int)c.bottom - line));
+        }
+        int x = round(l.word - ox) + l.after + s.x - x0, y = line - l.font->highBase + s.y - y0;
+        int left = max(0L, c.left - x0), first = max(0L, c.top - y0), right = min((LONG)n, c.right - x0), bottom = min((LONG)m, c.bottom - y0);
+        for (int j = max(0, first - y); j < s.h && y + j < bottom; j++)
             for (int i = max(0, left - x); i < s.w && x + i < right; i++)
                 if (Pixel part = s.dots[(size_t)j * s.w + i]) {
                     Pixel& o = out[(size_t)(y + j) * n + x + i];

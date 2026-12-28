@@ -61,6 +61,7 @@ static void ForgetPage(void* page);                    // letters.h
 static void FindLetters(const Picture& p, const RECT& area);
 static void TakeOut(Pixel* bits, int w, int h, int left, int top);
 static void PutIn(Pixel* out, int n, int m, int x0, int y0, int ox, int oy);
+static thread_local RECT t_inner;                      // letters of the window in there aren't for the one around it
 
 static void FreePicture(Picture* p) {
     ForgetPage(p->memory);
