@@ -146,7 +146,17 @@ static LONG WINAPI MyTabbedTextOutA(HDC dc, int x, int y, LPCSTR s, int n, int t
     if (s && Remembers(dc)) Record(dc, [&](HDC m) { TabbedTextOutA(m, x, y, s, n, tabs, at, origin); });
     return TabbedTextOutA(dc, x, y, s, n, tabs, at, origin);
 }
+// The entries of an open menu: menus.h writes their text itself, in the larger size.
+struct EntryLine { std::wstring text; RECT r; UINT format; COLORREF color; };
+static thread_local std::vector<EntryLine>* t_entry = nullptr;
+
 static HRESULT WINAPI MyDrawThemeText(HTHEME t, HDC dc, int part, int state, LPCWSTR s, int n, DWORD format, DWORD more, const RECT* r) {
+    if (t_entry && s && r) {
+        COLORREF color;
+        if (FAILED(GetThemeColor(t, part, state, TMT_TEXTCOLOR, &color))) color = GetTextColor(dc);
+        t_entry->push_back({n < 0 ? std::wstring(s) : std::wstring(s, wcsnlen(s, n)), *r, format, color});
+        return S_OK;
+    }
     if (s && r && Remembers(dc)) Record(dc, [&](HDC m) { DrawThemeText(t, m, part, state, s, n, format, more, r); });
     return DrawThemeText(t, dc, part, state, s, n, format, more, r);
 }

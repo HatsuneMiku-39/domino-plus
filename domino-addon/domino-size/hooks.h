@@ -532,7 +532,7 @@ static HWND WINAPI MyCreateWindowExW(DWORD ex, LPCWSTR c, LPCWSTR t, DWORD s, in
 }
 static void* WINAPI MyBeginBufferedAnimation() { return nullptr; }   // these draw past us
 
-static FARPROC WINAPI MyGetProcAddress(HMODULE m, LPCSTR name);   // Domino asks for the screens this way
+static FARPROC WINAPI MyGetProcAddress(HMODULE m, LPCSTR name);   // Domino asks for the screens and the text of its menus this way
 
 #define MINE(name) {#name, (void*)&My##name}
 static const struct { const char* name; void* ours; } kHooks[] = {
@@ -553,7 +553,9 @@ static const struct { const char* name; void* ours; } kHooks[] = {
 
 static FARPROC WINAPI MyGetProcAddress(HMODULE m, LPCSTR name) {
     FARPROC f = GetProcAddress(m, name);
-    if (f && ((ULONG_PTR)name >> 16) && InImage(_ReturnAddress()) && m == GetModuleHandleA("user32.dll"))
+    if (!f || !((ULONG_PTR)name >> 16) || !InImage(_ReturnAddress())) return f;
+    if (m == GetModuleHandleA("uxtheme.dll") && !strcmp(name, "DrawThemeText")) return (FARPROC)&MyDrawThemeText;   // for its menus
+    if (m == GetModuleHandleA("user32.dll"))
         for (auto& h : kHooks) if (!strcmp(h.name, name)) return (FARPROC)h.ours;
     return f;
 }

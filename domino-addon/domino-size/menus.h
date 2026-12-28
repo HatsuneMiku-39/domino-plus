@@ -11,9 +11,29 @@ static LRESULT MeasureDominos(const Window& win, HWND w, WPARAM wp, LPARAM lp) {
     auto m = (MEASUREITEMSTRUCT*)lp;
     LRESULT done = Pass(win, w, WM_MEASUREITEM, wp, lp);
     int mark = GetSystemMetrics(SM_CXMENUCHECK);       // Windows adds that
-    m->itemWidth = Real(m->itemWidth + mark) - mark;
+    m->itemWidth = Real(m->itemWidth + mark + 6) - mark;   // large letters can be a little wider than the enlarged small ones
     m->itemHeight = Real(m->itemHeight);
     return done;
+}
+// Its text was left out of the small picture.
+static void WriteEntry(const DRAWITEMSTRUCT* d, const ItemPicture& p, const EntryLine& l) {
+    HGDIOBJ old = SelectObject(d->hDC, MenuFont());
+    SIZE size = TextSize(l.text);
+    RECT r = {Real(l.r.left), Real(l.r.top), Real(l.r.right), Real(l.r.bottom)};
+    if (l.format & DT_RIGHT) r.left = max(r.left, r.right - size.cx);
+    else if (l.format & DT_CENTER) r.left = max(r.left, (r.left + r.right - size.cx) / 2), r.right = min(r.right, r.left + size.cx);
+    else r.right = min(r.right, r.left + size.cx);
+    if (l.format & DT_VCENTER) r.top = (r.top + r.bottom - size.cy) / 2;
+    else if (l.format & DT_BOTTOM) r.top = r.bottom - size.cy;
+    r.bottom = r.top + size.cy;
+    OffsetRect(&r, d->rcItem.left, d->rcItem.top);
+    // What is behind it, in the small picture.
+    int x = max(0, min(p.w - 1, (int)l.r.left)), y = max(0, min(p.h - 1, (int)(l.r.top + l.r.bottom) / 2));
+    COLORREF color = l.color, back = GetPixel(p.dc, x, y);
+    MenuColors c;
+    if (ThemeColors(&c)) color = d->itemState & (ODS_GRAYED | ODS_DISABLED) ? c.grey : c.text;
+    MenuText(d->hDC, l.text.c_str(), r, (l.format & ~(DT_RIGHT | DT_CENTER | DT_BOTTOM | DT_VCENTER)) | DT_SINGLELINE, color, back == CLR_INVALID ? RGB(255, 255, 255) : back);
+    SelectObject(d->hDC, old);
 }
 static LRESULT DrawDominos(const Window& win, HWND w, WPARAM wp, LPARAM lp) {
     auto d = (DRAWITEMSTRUCT*)lp;
@@ -26,8 +46,12 @@ static LRESULT DrawDominos(const Window& win, HWND w, WPARAM wp, LPARAM lp) {
     DRAWITEMSTRUCT normal = *d;
     normal.hDC = p.dc;
     normal.rcItem = {0, 0, p.w, p.h};
+    std::vector<EntryLine> lines;
+    t_entry = &lines;
     LRESULT done = Pass(win, w, WM_DRAWITEM, wp, (LPARAM)&normal);
+    t_entry = nullptr;
     p.ShowAt(d->hDC, all);
+    for (auto& l : lines) WriteEntry(d, p, l);
     FinishItem(d);
     return done;
 }
