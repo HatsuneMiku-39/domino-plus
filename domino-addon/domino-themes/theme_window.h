@@ -1,6 +1,7 @@
 // The theme window: Preferences > Domino+ > Theme...
 #pragma once
 #include <commdlg.h>
+#include "preview.h"
 
 static bool DominoFolder(char (&dir)[MAX_PATH]) {
     if (!GetModuleFileNameA(nullptr, dir, MAX_PATH)) return false;
@@ -17,7 +18,7 @@ static bool ThemeFile(const char* name, char (&file)[MAX_PATH]) {
 
 namespace themewindow {
 static const char kNormal[] = "Normal", kDark[] = "Dark", kOwn[] = "My theme";   // the first two stay as they are: changes go to a new theme
-enum { ID_THEME = 100, ID_USE, ID_SAVE_AS, ID_NAME, ID_STANDARD, ID_COLOR = 200 };
+enum { ID_THEME = 100, ID_USE, ID_SAVE_AS, ID_NAME, ID_STANDARD, ID_PREVIEW, ID_COLOR = 200, ID_LABEL = 250 };
 static const int kLongestName = 40;
 
 struct State {
@@ -26,6 +27,8 @@ struct State {
     Theme theme, before;
     bool changed, normalBefore;
     bool use;                                          // "Use themes"
+    int hover;                                         // the colour under the mouse, or -1: it blinks in the preview
+    bool blink;
 };
 static State g;
 static HFONT g_font;
@@ -48,7 +51,17 @@ static void ShowChoice(HWND w) {                       // the chosen theme, in t
         EnableWindow(GetDlgItem(w, ID_COLOR + i), g.use);
         InvalidateRect(GetDlgItem(w, ID_COLOR + i), nullptr, FALSE);
     }
+    InvalidateRect(GetDlgItem(w, ID_PREVIEW), nullptr, FALSE);
     if (g_running) UseTheme(g.theme, !g.use || g.name.empty());
+}
+
+static void Hover(HWND w, int part) {
+    if (part == g.hover) return;
+    g.hover = part;
+    g.blink = part >= 0;
+    if (part >= 0) SetTimer(w, ID_PREVIEW, 350, nullptr);
+    else KillTimer(w, ID_PREVIEW);
+    InvalidateRect(GetDlgItem(w, ID_PREVIEW), nullptr, FALSE);
 }
 
 static void FillThemes(HWND w) {
@@ -92,9 +105,61 @@ static void Changed(HWND w) {
     ShowChoice(w);
 }
 
-// Windows' colour window with a button "Standard": the colour that Domino has without a theme.
-static bool g_standard;
+static void Readable(Theme& t) {                       // the menus just got a colour: keep their letters readable
+    auto away = [&](Pixel p) { return abs(Brightness(p) - Brightness(t.menu)); };
+    for (Pixel p : {t.text, NormalTheme().text, (Pixel)0xFFFFFF})
+        if (away(p) >= 110) {
+            t.menuText = p;
+            return;
+        }
+}
+
+static Theme With(Theme t, Pixel Theme::*what, Pixel color) {   // the theme after this change
+    if (t.*what == color) return t;
+    t.*what = color;
+    if (what == &Theme::menu) {
+        if (color == NormalTheme().menu) t.menuText = NormalTheme().menuText;
+        else if (!t.colorMenus) Readable(t);
+    }
+    CheckMenus(t);
+    t.dark = Brightness(t.background) < Brightness(t.text);
+    Greys(t, t.background);
+    return t;
+}
+
+// While the colour window is open, Domino and the preview already show its colour.
+struct Picking { HWND window; Pixel Theme::*what; Theme start; Pixel shown; };
+static Picking g_pick;
+
+static void ShowPicked(Pixel color) {
+    if (color == g_pick.shown) return;
+    g_pick.shown = color;
+    g.theme = With(g_pick.start, g_pick.what, color);
+    Theme t = g.theme;
+    t.dark = g_pick.start.dark;                        // title bars and menus wait for OK
+    t.colorMenus = g_pick.start.colorMenus;
+    if (g_running) UseTheme(t, g.name.empty() && color == g_pick.start.*g_pick.what);
+    for (int i = 0; i < _countof(kParts); i++) InvalidateRect(GetDlgItem(g_pick.window, ID_COLOR + i), nullptr, FALSE);
+    InvalidateRect(GetDlgItem(g_pick.window, ID_PREVIEW), nullptr, FALSE);
+}
+
+static void PlaceBeside(HWND w) {                      // the colour window must not hide the preview
+    RECT r, theme, preview;
+    GetWindowRect(w, &r);
+    GetWindowRect(g_pick.window, &theme);
+    GetWindowRect(GetDlgItem(g_pick.window, ID_PREVIEW), &preview);
+    MONITORINFO m = {sizeof m};
+    GetMonitorInfoA(MonitorFromWindow(g_pick.window, MONITOR_DEFAULTTONEAREST), &m);
+    int width = r.right - r.left, height = r.bottom - r.top, gap = 8;
+    int x = preview.left - gap - width;
+    if (x < m.rcWork.left) x = min(theme.right + gap, m.rcWork.right - width);
+    int y = max(m.rcWork.top, min(theme.top + GetSystemMetrics(SM_CYCAPTION) + gap, m.rcWork.bottom - height));
+    SetWindowPos(w, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// Windows' colour window with a button "Standard": it selects the colour that Domino has without a theme.
 static UINT_PTR CALLBACK ColorProc(HWND w, UINT msg, WPARAM wp, LPARAM) {
+    static const UINT select = RegisterWindowMessageA(SETRGBSTRINGA);
     if (msg == WM_INITDIALOG) {
         HWND more = GetDlgItem(w, 719);                // "Define Custom Colors >>", never needed: they are always shown
         RECT r;
@@ -105,44 +170,44 @@ static UINT_PTR CALLBACK ColorProc(HWND w, UINT msg, WPARAM wp, LPARAM) {
                                  r.bottom - r.top, w, (HMENU)(INT_PTR)ID_STANDARD, (HINSTANCE)GetWindowLongPtrA(w, GWLP_HINSTANCE), nullptr);
         SendMessageA(b, WM_SETFONT, SendMessageA(w, WM_GETFONT, 0, 0), FALSE);
         SetWindowPos(b, more, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        PlaceBeside(w);
+        SetTimer(w, ID_PREVIEW, 40, nullptr);
+    }
+    if (msg == WM_TIMER && wp == ID_PREVIEW) {
+        Pixel color = 0;
+        for (int id = 706; id <= 708; id++) {          // its fields for red, green and blue
+            BOOL ok;
+            UINT v = GetDlgItemInt(w, id, &ok, FALSE);
+            if (!ok || v > 255) return 1;              // still typing
+            color = color << 8 | v;
+        }
+        ShowPicked(color);
+        return 1;
     }
     if (msg != WM_COMMAND || LOWORD(wp) != ID_STANDARD) return 0;
-    g_standard = true;
-    PostMessageA(w, WM_COMMAND, IDCANCEL, 0);
+    SendMessageA(w, select, 0, ToColor(NormalTheme().*g_pick.what));
     return 1;
-}
-
-static void Readable(Theme& t) {                       // the menus just got a colour: keep their letters readable
-    auto away = [&](Pixel p) { return abs(Brightness(p) - Brightness(t.menu)); };
-    for (Pixel p : {t.text, NormalTheme().text, (Pixel)0xFFFFFF})
-        if (away(p) >= 110) {
-            t.menuText = p;
-            return;
-        }
 }
 
 static void PickColor(HWND w, int part) {
     static COLORREF own[16];
-    Pixel Theme::*what = kParts[part].color;
-    Pixel& color = g.theme.*what;
+    Hover(w, -1);
+    g_pick = {w, kParts[part].color, g.theme, g.theme.*kParts[part].color};
     CHOOSECOLORA c = {sizeof c};
     c.hwndOwner = w;
-    c.rgbResult = ToColor(color);
+    c.rgbResult = ToColor(g_pick.shown);
     c.lpCustColors = own;
     c.Flags = CC_RGBINIT | CC_FULLOPEN | CC_ENABLEHOOK;
     c.lpfnHook = ColorProc;
-    g_standard = false;
-    if (!ChooseColorA(&c) && !g_standard) return;
-    bool plainMenus = !g.theme.colorMenus;
-    Pixel before = color, textBefore = g.theme.menuText;
-    color = g_standard ? NormalTheme().*what : ToColor(c.rgbResult);
-    if (what == &Theme::menu && g_standard) g.theme.menuText = NormalTheme().menuText;
-    else if (what == &Theme::menu && plainMenus) Readable(g.theme);
-    if (color == before && g.theme.menuText == textBefore) return;
-    CheckMenus(g.theme);
-    g.theme.dark = Brightness(g.theme.background) < Brightness(g.theme.text);
-    Greys(g.theme, g.theme.background);
-    Changed(w);
+    bool ok = ChooseColorA(&c) != 0;
+    Pixel color = ToColor(c.rgbResult);
+    g.theme = g_pick.start;
+    if (ok && color != g_pick.start.*g_pick.what) {
+        g.theme = With(g_pick.start, g_pick.what, color);
+        Changed(w);
+    } else {
+        ShowChoice(w);
+    }
 }
 
 static bool WriteTheme(HWND w, const char* name) {
@@ -243,6 +308,20 @@ static void DrawColor(const DRAWITEMSTRUCT& d) {
     SetDIBitsToDevice(d.hDC, d.rcItem.left + 1, d.rcItem.top + 1, w - 2, h - 2, 0, 0, 0, h - 2, all.data(), &bi, DIB_RGB_COLORS);
 }
 
+static void DrawPreview(const DRAWITEMSTRUCT& d) {
+    int w = d.rcItem.right - d.rcItem.left, h = d.rcItem.bottom - d.rcItem.top;
+    Theme t = g.use ? g.theme : NormalTheme();
+    if (g.use && g.hover >= 0 && g.blink) {
+        Pixel& c = t.*kParts[g.hover].color;
+        c = abs(Brightness(c) - Brightness(0xFF3DA5)) < 40 && Colorfulness(c) > 80 ? 0x00E0FF : 0xFF3DA5;
+    }
+    std::vector<Pixel> all = Preview(w, h, g_font).Colors(t);
+    for (Pixel& p : all) p |= GetObjectType(d.hDC) == OBJ_MEMDC ? kDone : 0;   // not recoloured
+    BITMAPINFO bi = {};
+    bi.bmiHeader = {sizeof bi.bmiHeader, w, -h, 1, 32};
+    SetDIBitsToDevice(d.hDC, d.rcItem.left, d.rcItem.top, w, h, 0, 0, 0, h, all.data(), &bi, DIB_RGB_COLORS);
+}
+
 static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
         g_font = (HFONT)SendMessageA(GetWindow(w, GW_OWNER), WM_GETFONT, 0, 0);   // Domino's
@@ -253,13 +332,31 @@ static INT_PTR CALLBACK Proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         for (int i = 0; i < _countof(kParts); i++) {
             int x = 8 + 122 * (i / rows), y = 30 + 15 * (i % rows);
             Add(w, "BUTTON", kParts[i].label, BS_OWNERDRAW | WS_TABSTOP, x, y, 22, 11, ID_COLOR + i);
-            Add(w, "STATIC", kParts[i].label, SS_CENTERIMAGE, x + 27, y, 92, 11, -1);
+            Add(w, "STATIC", kParts[i].label, SS_CENTERIMAGE | SS_NOTIFY, x + 27, y, 92, 11, ID_LABEL + i);
         }
+        Add(w, "STATIC", "Preview:", SS_CENTERIMAGE, 252, 8, 100, 12, -1);
+        Add(w, "BUTTON", "Preview", BS_OWNERDRAW, 252, 30, 160, 146, ID_PREVIEW);
         Add(w, "BUTTON", "&Save as...", BS_PUSHBUTTON | WS_TABSTOP, 8, 187, 58, 14, ID_SAVE_AS);
-        Add(w, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 138, 187, 50, 14, IDOK);
-        Add(w, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 192, 187, 50, 14, IDCANCEL);
+        Add(w, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 308, 187, 50, 14, IDOK);
+        Add(w, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 362, 187, 50, 14, IDCANCEL);
         FillThemes(w);
         ShowChoice(w);
+        return TRUE;
+    }
+    if (msg == WM_SETCURSOR) {                         // wp: what is under the mouse
+        int id = GetDlgCtrlID((HWND)wp), part = id >= ID_LABEL ? id - ID_LABEL : id - ID_COLOR;
+        Hover(w, g.use && (HWND)wp != w && IsWindowEnabled(w) && part >= 0 && part < (int)_countof(kParts) ? part : -1);
+        return FALSE;
+    }
+    if (msg == WM_TIMER && wp == ID_PREVIEW) {
+        POINT p;
+        if (GetCursorPos(&p) && GetAncestor(WindowFromPoint(p), GA_ROOT) != w) Hover(w, -1);
+        g.blink = !g.blink;
+        InvalidateRect(GetDlgItem(w, ID_PREVIEW), nullptr, FALSE);
+        return TRUE;
+    }
+    if (msg == WM_DRAWITEM && wp == ID_PREVIEW) {
+        DrawPreview(*(DRAWITEMSTRUCT*)lp);
         return TRUE;
     }
     if (msg == WM_DRAWITEM && wp >= ID_COLOR) {
@@ -301,12 +398,13 @@ extern "C" __declspec(dllexport) void DominoThemesWindow(HWND owner, const char*
     GetPrivateProfileStringA("Look", "Theme", "", name, sizeof name, ini);
     g = {};
     g.ini = ini;
+    g.hover = -1;
     g.before = g_theme;
     g.normalBefore = g_normal;
     g.use = GetPrivateProfileIntA("Look", "Themes", 1, ini) != 0;
     g.theme = NormalTheme();
     if (name[0] && ThemeFile(name, file) && ReadTheme(file, &g.theme)) g.name = name;
-    Open(owner, L"Theme", 250, 209, Proc, 0);
+    Open(owner, L"Theme", 420, 209, Proc, 0);
 }
 
 // 0, or what a restart is needed for: 1 = to turn themes on, 2 = off.
