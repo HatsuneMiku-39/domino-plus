@@ -69,6 +69,13 @@ static bool g_running = false;                         // "Use themes" was on wh
 // "Domino Size.dll" draws larger menus.
 extern "C" __declspec(dllexport) bool DominoThemesMenus(MenuColors* c) { return ThemeColors(c); }
 
+// "Domino Link.dll" draws the title of its page in the Preferences.
+extern "C" __declspec(dllexport) bool DominoThemesPanel(COLORREF* c) {
+    if (g_normal) return false;
+    *c = ToColor(g_theme.panel);
+    return true;
+}
+
 static bool SettingsFile(char (&ini)[MAX_PATH]) {
     char dir[MAX_PATH], user[256] = "";
     if (!DominoFolder(dir)) return false;

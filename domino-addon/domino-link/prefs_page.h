@@ -36,6 +36,12 @@ static int ThemesRestart() {                            // 0, or what Domino has
     return restart ? restart(g_ini) : 0;
 }
 
+static bool ThemePanel(COLORREF* c) {                  // the background's colour, when Domino has a theme
+    HMODULE m = GetModuleHandleA("Domino Themes.dll");
+    auto panel = m ? (bool (*)(COLORREF*))GetProcAddress(m, "DominoThemesPanel") : nullptr;
+    return panel && panel(c);
+}
+
 // "Domino Size.dll" makes Domino larger. It reads its setting when Domino starts.
 static const int kSizes[] = {100, 125, 150, 175, 200};
 static bool HasSize() { return GetModuleHandleA("Domino Size.dll") != nullptr; }
@@ -47,15 +53,21 @@ static void ShowVersion() {
 static void AskForRestart();                           // restart.h
 static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) return FALSE;
-    if (msg == WM_DRAWITEM) {       // the title, looks like Domino's
+    if (msg == WM_DRAWITEM) {       // the title: fades like Domino's (a quarter circle in 256 steps), but from pink
         auto d = (DRAWITEMSTRUCT*)lp;
-        int w = d->rcItem.right;
-        COLORREF to = GetSysColor(COLOR_BTNFACE);
-        for (int x = 0; x < w; x += 2) {
-            RECT r = {x, 0, x + 2, d->rcItem.bottom};
-            SetDCBrushColor(d->hDC, RGB(GetRValue(to) * x / w, GetGValue(to) * x / w, GetBValue(to) * x / w));
-            FillRect(d->hDC, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+        int w = d->rcItem.right, h = d->rcItem.bottom;
+        COLORREF from = RGB(214, 0, 110), to = GetSysColor(COLOR_BTNFACE);
+        bool themed = ThemePanel(&to);
+        std::vector<DWORD> dots((size_t)w * h);
+        for (int x = 0; x < w; x++) {
+            int left = 255 - min(255, x * 255 / max(1, w - 1)), part = (int)sqrt((double)(255 * 255 - left * left));
+            auto mix = [&](int a, int b) { return (DWORD)((a * (255 - part) + b * part) / 255); };
+            DWORD c = mix(GetRValue(from), GetRValue(to)) << 16 | mix(GetGValue(from), GetGValue(to)) << 8 | mix(GetBValue(from), GetBValue(to));
+            for (int y = 0; y < h; y++) dots[(size_t)y * w + x] = c | (themed ? 0xFE000000 : 0);   // kDone: not recoloured
         }
+        BITMAPINFO bi = {};
+        bi.bmiHeader = {sizeof bi.bmiHeader, w, -h, 1, 32};
+        SetDIBitsToDevice(d->hDC, 0, 0, w, h, 0, 0, 0, h, dots.data(), &bi, DIB_RGB_COLORS);
         RECT r = d->rcItem;
         r.left += 8;
         SetBkMode(d->hDC, TRANSPARENT);

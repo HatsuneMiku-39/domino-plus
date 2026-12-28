@@ -24,6 +24,7 @@
 // build), the pre-roll stays off and the rest keeps working. A log is written to %TEMP%\DominoLink.log.
 #include "../common/domino.h"
 #include <commctrl.h>
+#include <cmath>
 #include <vector>
 #include "tempo.h"
 #include "link_menu.h"
