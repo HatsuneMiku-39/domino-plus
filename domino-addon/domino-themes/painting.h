@@ -11,6 +11,8 @@ static decltype(&FillRect) g_fillRect;
 static decltype(&DrawEdge) g_drawEdge;
 static decltype(&DrawIconEx) g_drawIconEx;
 static decltype(&ImageList_Draw) g_imageListDraw;
+static decltype(&ImageList_GetIcon) g_imageListGetIcon;
+static decltype(&DrawStateA) g_drawState;
 static decltype(&DrawThemeBackground) g_drawThemeBackground;
 static decltype(&SetBkColor) g_setBkColor;
 static decltype(&SetTextColor) g_setTextColor;
@@ -99,14 +101,63 @@ static void Special(Buffer& b, HDC from, RECT r) {
     });
 }
 
-static BOOL WINAPI OurImageListDraw(HIMAGELIST list, int i, HDC dc, int x, int y, UINT style) {
+static bool KeepsMarks(HDC dc) {                       // a picture that is recoloured later
     BITMAP m = {};
-    bool marks = !g_normal && !OnScreen(dc) && GetObjectA(GetCurrentObject(dc, OBJ_BITMAP), sizeof m, &m) && m.bmBitsPixel == 32;
-    return g_imageListDraw(marks ? MarkedList(list) : list, i, dc, x, y, style);
+    return Coloring() && !OnScreen(dc) && GetObjectA(GetCurrentObject(dc, OBJ_BITMAP), sizeof m, &m) && m.bmBitsPixel == 32;
+}
+
+// Windows drops the marks when it leaves out the transparent pixels, so that is done here.
+static bool DrawMarked(HIMAGELIST list, int i, HDC dc, int x, int y) {
+    int w, h;
+    if (!list || !Lists() || !Lists()->size(list, &w, &h)) return false;
+    BITMAPINFO bi = {};
+    bi.bmiHeader = {sizeof bi.bmiHeader, w, -h, 1, 32};
+    Pixel* p = nullptr;
+    HDC from = CreateCompatibleDC(dc);
+    HBITMAP picture = g_createDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&p, nullptr, 0);
+    bool ok = from && picture;
+    if (ok) {
+        HGDIOBJ old = SelectObject(from, picture);
+        ok = g_imageListDraw(list, i, from, 0, 0, ILD_NORMAL) != FALSE;
+        GdiFlush();
+        for (int n = 0; n < w * h && ok;) {
+            int first = n, end = (n / w + 1) * w;
+            bool icon = Done(p[n]);
+            while (n < end && Done(p[n]) == icon) n++;
+            if (icon) g_bitBlt(dc, x + first % w, y + first / w, n - first, 1, from, first % w, first / w, SRCCOPY);
+        }
+        SelectObject(from, old);
+    }
+    if (picture) DeleteObject(picture);
+    if (from) DeleteDC(from);
+    return ok;
+}
+
+static BOOL WINAPI OurImageListDraw(HIMAGELIST list, int i, HDC dc, int x, int y, UINT style) {
+    if (KeepsMarks(dc) && DrawMarked(MarkedList(list), i, dc, x, y)) return TRUE;
+    return g_imageListDraw(list, i, dc, x, y, style);
+}
+
+// In menus and on some buttons Domino takes an icon out of its list and draws it with DrawState.
+static thread_local struct { HICON icon; HIMAGELIST list; int i; } t_taken;
+
+static HICON WINAPI OurImageListGetIcon(HIMAGELIST list, int i, UINT flags) {
+    HICON icon = g_imageListGetIcon(list, i, flags);
+    t_taken = {icon, list, i};
+    return icon;
+}
+
+static BOOL WINAPI OurDrawState(HDC dc, HBRUSH brush, DRAWSTATEPROC f, LPARAM what, WPARAM wp, int x, int y, int w, int h, UINT flags) {
+    if ((flags & 15) == DST_ICON && what && (HICON)what == t_taken.icon && KeepsMarks(dc)) {
+        HIMAGELIST list = MarkedList(t_taken.list);
+        if (flags & DSS_DISABLED) list = GreyedList(t_taken.list);
+        if (DrawMarked(list, t_taken.i, dc, x, y)) return TRUE;
+    }
+    return g_drawState(dc, brush, f, what, wp, x, y, w, h, flags);
 }
 
 static BOOL WINAPI OurDrawIconEx(HDC dc, int x, int y, HICON icon, int w, int h, UINT step, HBRUSH brush, UINT flags) {
-    return g_drawIconEx(dc, x, y, g_normal || OnScreen(dc) ? icon : MarkedIcon(icon), w, h, step, brush, flags);
+    return g_drawIconEx(dc, x, y, !Coloring() || OnScreen(dc) ? icon : MarkedIcon(icon), w, h, step, brush, flags);
 }
 
 // Drawn outside of WM_PAINT, straight to the window.
@@ -219,6 +270,8 @@ static void HookPainting() {
     Hook("USER32.dll", "DrawEdge", g_drawEdge, &OurDrawEdge);
     Hook("USER32.dll", "DrawIconEx", g_drawIconEx, &OurDrawIconEx);
     Hook("COMCTL32.dll", "ImageList_Draw", g_imageListDraw, &OurImageListDraw);
+    Hook("COMCTL32.dll", "ImageList_GetIcon", g_imageListGetIcon, &OurImageListGetIcon);
+    Hook("USER32.dll", "DrawStateA", g_drawState, &OurDrawState);
     Hook("UxTheme.dll", "DrawThemeBackground", g_drawThemeBackground, &OurDrawThemeBackground);
     Hook("GDI32.dll", "CreateDIBSection", g_createDIBSection, &OurCreateDIBSection);
     Hook("GDI32.dll", "BitBlt", g_bitBlt, &OurBitBlt);

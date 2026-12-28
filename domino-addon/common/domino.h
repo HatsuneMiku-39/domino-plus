@@ -98,6 +98,9 @@ static void* PatchImport(const char* dll, const char* func, void* hook) {
     return orig;
 }
 
+// The colours of an open menu and of the menu bar. lit: under the mouse. Also for "Domino Size.dll", which draws larger menus.
+struct MenuColors { COLORREF back, text, lit, grey, line, bar, barText, barLit, barGrey; };
+
 // "Domino Size.dll" makes Domino larger. The other add-ons then work in Domino's normal size, too.
 static void UseDominoSize(HMODULE self) {
     HMODULE m = GetModuleHandleA("Domino Size.dll");

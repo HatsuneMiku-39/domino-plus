@@ -53,10 +53,9 @@ static bool WindowsOwn(HWND w, WNDPROC proc) {
     return proc == (WNDPROC)GetClassLongPtrA(w, GCLP_WNDPROC) || proc == (WNDPROC)GetClassLongPtrW(w, GCLP_WNDPROC);
 }
 
-struct MenuColors { COLORREF back, text, lit, grey, line, bar; };   // of "Domino Themes.dll"
 static bool ThemeColors(MenuColors* c) {
     static HMODULE m = GetModuleHandleA("Domino Themes.dll");
-    static auto get = m ? (bool (*)(MenuColors*))GetProcAddress(m, "DominoThemesMenu") : nullptr;
+    static auto get = m ? (bool (*)(MenuColors*))GetProcAddress(m, "DominoThemesMenus") : nullptr;
     return get && get(c);
 }
 

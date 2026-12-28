@@ -26,6 +26,7 @@ static bool g_on = false;
 
 // For our other add-ons.
 extern "C" __declspec(dllexport) void DominoSizeAdopt(HMODULE module) { if (g_on) Adopt(module); }
+extern "C" __declspec(dllexport) bool DominoSizeOn() { return g_on; }
 extern "C" __declspec(dllexport) bool DominoSizeWindowDC(HDC dc) { return g_on && LoanOf(dc); }
 
 static bool Folder(char (&dir)[MAX_PATH], char (&user)[MAX_PATH]) {   // Domino's, and the one with the settings
