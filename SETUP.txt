@@ -46,7 +46,8 @@ Set the tempo and press Play in FL yourself.
 With the script (optional): FL follows Domino.
  - Play, Stop and jumps in one program also happen in the other.
  - FL takes Domino's tempo.
- - Pitch bend, mod wheel, volume and so on reach the right instrument.
+ - Pitch bend, mod wheel, volume and so on reach the instrument that plays the notes,
+   whatever its name is. If one is missing, FL's hint bar says so after Stop.
 
 To add it: close FL Studio and double-click setup\fl-studio-setup.cmd. It copies the
 script and the templates into Documents\Image-Line\FL Studio, makes FL's MIDI
@@ -68,7 +69,7 @@ Works with FL Studio 2026 only (for now). Your Domino notes appear in FL by them
 
 1. Do the FL Studio setup above, with the script. It installs live sync too.
 2. In FL: File > New from template > Domino > Domino Live A1-A16 (or a larger one).
-3. In the mixer, click Domino Live. Live sync is on. Its Domino+ menu has the switch.
+3. In Domino: Domino+ > FL Studio > Connect Domino Live.
 
 Without Domino Live, Domino runs as always. More: live-sync\README.md
 

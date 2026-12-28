@@ -11,8 +11,8 @@
 #   * FL takes over Domino's tempo (needs Domino's "Broadcast timing clock" and the Domino Link add-on
 #     version.dll next to Domino.exe, because FL 21.0 does not pass MIDI clock to scripts)
 #   * without Domino, FL plays as if this script weren't there
-#   * on Domino's instrument ports, controllers and pitch bend reach the FL instrument whose mixer
-#     track (or channel) is named after the Domino port and channel, e.g. "A01" or "B10 drums"
+#   * on Domino's instrument ports, controllers and pitch bend reach the FL instrument that plays the notes
+#     of the same MIDI input (its port and MIDI channel), whatever it is called
 # Because FL really runs its transport, FL can record what Domino plays.
 #
 # How it works: Domino sends MIDI Time Code (MTC) while it plays
@@ -447,61 +447,283 @@ class Link:
                 self.hint('Domino jumped to %s' % fmt_ms(sent))
 
 
+def anywhere(function, index, *more):
+    """Calls an FL function with an index that counts all channels, not only the shown group (newer FL versions)."""
+    try:
+        return function(index, *(more + (True,)))
+    except TypeError:
+        return function(index, *more)
+
+
 class PortRouter:
     """An instrument port (Domino port A..P = FL port 1..16): send controllers to the right instrument.
-    Notes are left to FL, which routes them with the channels' "Receive notes from" locks."""
+    Notes are left to FL, which routes them with the channels' "Receive notes from" locks. FL has no such lock for
+    controllers, and tells a script an instrument's port but not its MIDI channel. So this looks which instruments of
+    the port start to sound with the notes of which MIDI channel. Until that is known, controllers wait. A name like
+    "A01" helps before the first note, or when two instruments always play together.
+    An instrument's activity is 0 = silent, 0.5 = a note is held, and 1 for a moment when a note starts."""
+
+    START = 0.06                 # an instrument sounds this long after its note came in, at the latest (s)
+    PAUSE = 0.004                # not looked at again sooner, for songs with a flood of notes
+    MISSES = 3                   # an instrument that was found is only given up after this many notes without it
 
     def __init__(self, port, clock):
         self.port = port
         self.clock = clock
-        self.slots = {}              # MIDI channel 1..16 -> FL channel index
         self.built = -10.0
+        self.known = []              # the channels as they were at the last look
+        self.fresh = None            # what rebuild found, for the MIDI thread
+        self.inputs = ()             # the FL channels that listen to this port
+        self.named = {}              # MIDI channel 1..16 -> FL channel index, by name
+        self.waiting = {}            # hints: MIDI channel -> since when its controllers reach nothing
+        self.hint_at = 0.0
+        self.last = {}               # MIDI channel -> its last controllers, for an instrument that is found later
+        self.forget()
 
+    def forget(self):
+        self.found = {}              # MIDI channel -> the FL channels that play it
+        self.not_it = set()          # (MIDI channel, FL channel) that don't belong together
+        self.misses = {}             # (MIDI channel, FL channel) -> notes without a sound
+        self.clues = {}              # FL channel -> sets of MIDI channels, one of each set started it
+        self.starts = []             # (time, MIDI channel) of the latest notes
+        self.held = {}               # (MIDI channel, key) -> [since when, the FL channels that were silent, looked at]
+        self.latest = {}             # MIDI channel -> when its latest note started
+        self.lasts = {}              # FL channel -> how long it was heard after a note: a drum may end by itself
+        self.played = {}             # MIDI channel -> how many notes were looked at
+        self.levels = {}
+        self.looked = 0.0
+
+    # ------------------------------------------------- FL's channels --
     def rebuild(self):
-        slots = {}
-        for i in range(channels.channelCount()):
-            s = slot_of(mixer.getTrackName(channels.getTargetFxTrack(i))) or slot_of(channels.getChannelName(i))
-            if s and s[0] == self.port and s[1] not in slots:
-                slots[s[1]] = i
-        self.slots = slots
+        try:
+            count = channels.channelCount(True)
+        except TypeError:
+            count = channels.channelCount()
+        inputs, named, known = [], {}, []
+        for i in range(count):
+            name = anywhere(channels.getChannelName, i)
+            port = anywhere(channels.getChannelMidiInPort, i)
+            known.append((name, port))
+            if port == self.port:
+                inputs.append(i)
+            elif port > 0:
+                continue             # listens to another port, whatever its name says
+            s = slot_of(mixer.getTrackName(anywhere(channels.getTargetFxTrack, i))) or slot_of(name)
+            if s and s[0] == self.port and s[1] not in named:
+                named[s[1]] = i
+        self.fresh = (known, tuple(inputs), named)
         self.built = self.clock()
 
+    def refresh(self):
+        fresh, self.fresh = self.fresh, None
+        if fresh:
+            known, self.inputs, self.named = fresh
+            old, self.known = self.known, known
+            renamed = [port for _, port in known] == [port for _, port in old] and sorted(known) != sorted(old)
+            if known != old and not renamed:     # channels were added, removed, moved or given another input: start over
+                self.forget()
+
+    def selected(self):
+        try:
+            i = channels.selectedChannel(1, 0, 1)
+        except TypeError:
+            i = channels.selectedChannel()
+        return i if i >= 0 and anywhere(channels.getChannelMidiInPort, i) == -2 else None
+
+    def targets(self, midi_channel):
+        found = self.found.get(midi_channel)
+        if found:
+            return found
+        i = self.named.get(midi_channel)
+        return () if i is None or (midi_channel, i) in self.not_it else (i,)
+
+    # -------------------------------------- which one plays what --
+    def look(self, now):
+        """Before each MIDI message of this port."""
+        if not self.inputs or now - self.looked < self.PAUSE:
+            return
+        since = self.looked - self.START
+        self.starts = [s for s in self.starts if s[0] > since]
+        levels = {}
+        for i in self.inputs:
+            level = levels[i] = anywhere(channels.getActivityLevel, i)
+            if level <= 0:
+                continue
+            old = self.levels.get(i, 0.0)
+            if old == 0 or level > 0.9 > old:            # it has just started a note
+                first = max(since, now - self.START) if level > 0.9 else since
+                by = frozenset(c for when, c in self.starts if when > first)
+                if by:
+                    self.clues[i] = self.clues.get(i, [])[-30:] + [by]
+                    if len(by) == 1:
+                        self.not_it.discard((min(by), i))
+                    self.think(i)
+            latest = max([when for c, when in self.latest.items() if (c, i) not in self.not_it] or [now])
+            self.lasts[i] = max(self.lasts.get(i, 0.0), now - latest)
+        self.levels = levels
+        self.looked = now
+        for (c, key), note in list(self.held.items()):
+            age = now - note[0]
+            if age < self.START:
+                continue
+            for i in self.inputs:
+                if levels[i] <= 0 and i not in note[1] and age <= self.lasts.get(i, 0.0):
+                    note[1].add(i)
+                    self.missed(c, i)
+            if not note[2]:
+                note[2] = True
+                self.played[c] = self.played.get(c, 0) + 1
+                for i in self.targets(c):
+                    if levels.get(i, 0) > 0:
+                        self.misses.pop((c, i), None)
+        self.leftover()
+
+    def missed(self, c, i):
+        """A note of c is held and i, which can hold notes that long, is silent."""
+        n = self.misses[c, i] = self.misses.get((c, i), 0) + 1
+        mine = i in self.targets(c)
+        if (c, i) in self.not_it or n < (self.MISSES if mine else 2):
+            return
+        self.not_it.add((c, i))
+        if mine:                         # its MIDI input was changed, or its name is wrong
+            self.found[c] = tuple(k for k in self.found.get(c, ()) if k != i)
+            self.clues.pop(i, None)
+            if self.last.get(c) and not self.targets(c):
+                self.waiting.setdefault(c, self.clock())
+        else:
+            self.think(i)
+
+    def think(self, i):
+        clues = self.clues.get(i, ())
+        for by in clues:
+            left = [c for c in by if (c, i) not in self.not_it]
+            if len(left) == 1:
+                self.belongs(left[0], i)
+        if len(clues) >= 6 and not any(i in found for found in self.found.values()):
+            left = frozenset.intersection(*clues[-12:])                       # there at every start
+            left = [c for c in left if (c, i) not in self.not_it]
+            free = [c for c in left if not self.found.get(c)]
+            if len(left) == 1 or len(free) == 1 and len(clues) >= 12:
+                self.belongs((left if len(left) == 1 else free)[0], i)
+
+    def leftover(self):
+        """A MIDI channel that has only one instrument left."""
+        taken = None
+        for c, played in self.played.items():
+            if played >= 6 and not self.found.get(c):
+                if taken is None:
+                    taken = set(i for found in self.found.values() for i in found)
+                left = [i for i in self.lasts if (c, i) not in self.not_it]
+                if played < 40 or any((c, i) in self.misses for i in left):   # later also one that plays them all
+                    left = [i for i in left if i not in taken]
+                if len(left) == 1:
+                    self.belongs(c, left[0])
+                    return
+
+    def belongs(self, c, i):
+        found = self.found.get(c, ())
+        if i in found:
+            return
+        had = self.targets(c)
+        self.found[c] = found + (i,)
+        self.misses.pop((c, i), None)
+        self.waiting.pop(c, None)
+        if i not in had:
+            for kind, data1, data2 in list(self.last.get(c, {}).values()):
+                self.send(i, kind, data1, data2)
+
+    # ---------------------------------------------------- FL's window --
     def on_idle(self):
-        if self.clock() - self.built > 2.0:
+        now = self.clock()
+        if now - self.built > 2.0:
             self.rebuild()
+        if SHOW_HINTS and now > self.hint_at:
+            self.tell(now)
 
-    def target(self, midi_channel):
-        idx = self.slots.get(midi_channel)
-        if idx is None or idx >= channels.channelCount():
-            return None
-        return idx
+    def tell(self, now):
+        """What reaches nothing, in FL's hint bar. FL shows every note there, so only once the notes have stopped."""
+        if now - max(list(self.latest.values()) or [0.0]) < 0.5:
+            return
+        none, unclear = [], []
+        for c, since in sorted(self.waiting.items()):
+            played = self.played.get(c, 0)
+            if self.targets(c) or now - since < 3.0 or played < 4:
+                continue
+            name = '%s%02d' % (chr(64 + self.port), c)
+            if not any((c, i) not in self.not_it for i in list(self.lasts)):      # those that were heard
+                none.append('%s (MIDI input port %d, channel %d)' % (name, self.port, c))
+            elif played >= 48:
+                unclear.append(name)
+            else:
+                continue
+            self.waiting.pop(c, None)
+        if none:
+            text = 'no instrument for ' + ', '.join(none)
+        elif unclear:
+            text = "can't tell which instrument plays %s. Put that in front of its name" % ', '.join(unclear)
+        else:
+            return
+        self.hint_at = now + 5.0
+        try:
+            ui.setHintMsg('Domino Link: ' + text)
+        except Exception:
+            pass
 
+    # ------------------------------------------------------ MIDI input --
     def on_midi(self, event):
-        kind = event.status & 0xF0
+        kind, c = event.status & 0xF0, (event.status & 0x0F) + 1
+        now = self.clock()
+        if self.fresh:
+            self.refresh()
+        self.look(now)
+        if kind == 0x90 and event.data2 > 0:     # notes: FL's channel locks route them
+            self.starts.append((now, c))
+            self.latest[c] = now
+            self.held[c, event.data1] = [now, set(), False]
+            return
         if kind in (0x80, 0x90):
-            return                       # notes: FL's channel locks route them
+            self.held.pop((c, event.data1), None)
+            return
         if kind == 0xB0 and event.data1 in PASS_CC:
             return
+        chosen = None
+        if not self.inputs and not self.named:   # nothing listens to this port only: the notes go to the selected channel
+            chosen = self.selected()
+            if chosen is None:
+                return
         event.handled = True
         if kind == 0xB0 and event.data1 in DROP_CC or kind in (0xA0, 0xC0):
             return                       # bank/RPN, polyphonic aftertouch, program change: not forwarded
-        idx = self.target((event.status & 0x0F) + 1)
-        if idx is None or not plugins.isValid(idx):
+        if chosen is not None:
+            self.send(chosen, kind, event.data1, event.data2)
             return
-        rec = channels.getRecEventId(idx)
-        flags = midi.REC_MIDIController  # like a linked controller: FL records it as automation
-        if kind == 0xB0:
-            general.processRECEvent(rec + midi.REC_Chan_Plugin_First + CC_PARAM + event.data1,
-                                    event.data2 * midi.FromMIDI_Max // 127, flags)
-        elif kind == 0xD0:
-            general.processRECEvent(rec + midi.REC_Chan_Plugin_First + AFTERTOUCH_PARAM,
-                                    event.data1 * midi.FromMIDI_Max // 127, flags)
-        elif kind == 0xE0:
-            # FL's channel pitch spans -4800..+4800 cents; the channel's bend range (2 semitones unless
-            # changed) is what a full pitch bend means, and FL hands it to the VST as MIDI pitch bend
-            bend = ((event.data1 | (event.data2 << 7)) - 8192) / 8192.0
-            cents = bend * channels.getChannelPitch(idx, 2) * 100
-            general.processRECEvent(rec + midi.REC_Chan_Pitch, int((cents + 4800) / 9600 * midi.FromMIDI_Max), flags)
+        self.last.setdefault(c, {})[kind, event.data1 if kind == 0xB0 else 0] = (kind, event.data1, event.data2)
+        to = self.targets(c)
+        if not to:
+            self.waiting.setdefault(c, now)
+        for i in to:
+            self.send(i, kind, event.data1, event.data2)
+
+    def send(self, idx, kind, data1, data2):
+        try:
+            if kind != 0xE0 and not anywhere(plugins.isValid, idx, -1):
+                return                   # FL's Sampler has no controllers, only the pitch
+            rec = anywhere(channels.getRecEventId, idx)
+            flags = midi.REC_MIDIController  # like a linked controller: FL records it as automation
+            if kind == 0xB0:
+                general.processRECEvent(rec + midi.REC_Chan_Plugin_First + CC_PARAM + data1,
+                                        data2 * midi.FromMIDI_Max // 127, flags)
+            elif kind == 0xD0:
+                general.processRECEvent(rec + midi.REC_Chan_Plugin_First + AFTERTOUCH_PARAM,
+                                        data1 * midi.FromMIDI_Max // 127, flags)
+            elif kind == 0xE0:
+                # FL's channel pitch spans -4800..+4800 cents; the channel's bend range (2 semitones unless
+                # changed) is what a full pitch bend means, and FL hands it to the VST as MIDI pitch bend
+                bend = ((data1 | (data2 << 7)) - 8192) / 8192.0
+                cents = bend * anywhere(channels.getChannelPitch, idx, 2) * 100
+                general.processRECEvent(rec + midi.REC_Chan_Pitch, int((cents + 4800) / 9600 * midi.FromMIDI_Max), flags)
+        except Exception:
+            self.built = -10.0           # the channel is gone
 
 
 def slot_of(name):
