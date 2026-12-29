@@ -158,9 +158,13 @@ static HDC Lend(HWND w, What what, DWORD flags = 0) {
 }
 
 // At sizes like 150 % a dot of the screen at the left or upper edge of a window can be half its own and half of the
-// window around it. It is that window's, so it has to be shown there too.
+// window around it. It is that window's, so it has to be shown there too. The same goes for a dot at the right or lower
+// edge that the window doesn't reach.
 static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& picture) {   // changed: inside of w
-    if (g_percent % 100 == 0 || (changed.left > 0 && changed.top > 0)) return;
+    if (g_percent % 100 == 0) return;
+    RECT n = NormalWindow(w), in = Inside(w), r = changed, a, c;
+    bool right = changed.right >= in.right - in.left, bottom = changed.bottom >= in.bottom - in.top;
+    if (changed.left > 0 && changed.top > 0 && !right && !bottom) return;
     if (Window* win = Find(root); !win || win->box) return;   // Windows draws around the parts of a message box
     POINT o = Origin(root);
     auto strips = [&](HDC dc, const RECT& n, const RECT& r, int realW, int realH, RECT inner) {
@@ -171,7 +175,6 @@ static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& pic
         if (r.left > 0 && r.left * g_percent % 100) Show(dc, picture, x, y, width, height, {r.left - 1, r.top - 1, r.left, r.bottom}, realW, realH);
         t_inner = {};
     };
-    RECT n = NormalWindow(w), in = Inside(w), r = changed, a, c;
     OffsetRect(&r, in.left - n.left, in.top - n.top);
     GetWindowRect(w, &a);
     GetClientRect(w, &c);
@@ -182,14 +185,30 @@ static void ShowEdges(HWND w, const RECT& changed, HWND root, const Picture& pic
         strips(dc, n, r, a.right - a.left, a.bottom - a.top, in);
         ReleaseDC(w, dc);
     }
-    if (!IsPart(w) || (r.left > 0 && r.top > 0)) return;
+    if (!IsPart(w)) return;
+    bool before = r.left <= 0 || r.top <= 0;
     HWND parent = GetAncestor(w, GA_PARENT);
-    RECT around = Inside(parent);
+    RECT around = Inside(parent), all = {0, 0, around.right - around.left, around.bottom - around.top};
     OffsetRect(&r, n.left - around.left, n.top - around.top);
+    OffsetRect(&n, -around.left, -around.top);
     GetClientRect(parent, &c);
-    HDC dc = GetDCEx(parent, nullptr, DCX_CACHE | DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS);
-    strips(dc, around, r, c.right, c.bottom, n);
-    ReleaseDC(parent, dc);
+    MapWindowPoints(nullptr, parent, (POINT*)&a, 2);
+    right = right && a.right < (n.right >= all.right ? c.right : Real(n.right));
+    bottom = bottom && a.bottom < (n.bottom >= all.bottom ? c.bottom : Real(n.bottom));
+    if (before || right || bottom) {
+        HDC dc = GetDCEx(parent, nullptr, DCX_CACHE | DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS);
+        RECT inner = n;
+        OffsetRect(&inner, around.left, around.top);
+        if (before) strips(dc, around, r, c.right, c.bottom, inner);
+        t_inner = n;
+        int x = around.left - o.x, y = around.top - o.y, width = max(1L, all.right), height = max(1L, all.bottom);
+        if (bottom) Show(dc, picture, x, y, width, height, {r.left - 1, n.bottom - 1, n.right, n.bottom}, c.right, c.bottom);
+        if (right) Show(dc, picture, x, y, width, height, {n.right - 1, r.top - 1, n.right, n.bottom}, c.right, c.bottom);
+        t_inner = {};
+        ReleaseDC(parent, dc);
+    }
+    // Toolbars start above the inside of the bar they are in: then they are at its edge and not at their own.
+    if (!IntersectRect(&r, &r, &all)) return;
     ShowEdges(parent, r, root, picture);
 }
 

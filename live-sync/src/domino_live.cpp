@@ -1120,6 +1120,10 @@ struct Live : FlPlugin {
             nextFind = now + 250;
             if (!Attach()) return;
         }
+        if (line && !line->alive) {                // just found: Domino must not take this one for an old plugin
+            Status(L"Reading the song...");
+            line->alive = (LONGLONG)now;
+        }
         share->alive = (LONGLONG)now;
         if (now >= nextState) ReadState(now);
         bool fresh = Fetch();
