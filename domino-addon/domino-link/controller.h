@@ -577,6 +577,7 @@ static void RefreshTitle() {   // "MIDI Controller: <the one Domino uses>"
 }
 
 #include "connect.h"
+#include "loop_status.h"
 #include "start_fl.h"
 #include "instrument.h"
 
@@ -601,10 +602,13 @@ static void FillLinkMenu() {
     AppendMenuW(fl, MF_STRING | (g_set.catcherFl ? MF_CHECKED : 0), linkmenu::ID_CATCHER_FL, L"Select catcher when &FL records");
     AppendMenuW(fl, MF_STRING | (g_set.catcherFront ? MF_CHECKED : 0), linkmenu::ID_CATCHER_FRONT, L"Select catcher &while in Domino");
     AppendMenuW(fl, MF_STRING | (g_set.showPlaying ? MF_CHECKED : 0), linkmenu::ID_PLAYING, linkmenu::kPlaying);
+    startfl::AppendFiles(fl);
     AppendMenuW(g_linkMenu, MF_POPUP | MF_STRING, (UINT_PTR)fl, L"&FL Studio");
     AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_linkMenu, MF_STRING | (IsPluginDomino() ? MF_CHECKED : 0), linkmenu::ID_THIS_DOMINO,
                 L"&Use in Domino Window plugin");
+    AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(g_linkMenu, MF_STRING, linkmenu::ID_VALUES, L"&Settings...");
 }
 
 static bool IsLinkSubmenu(HMENU m, HMENU in) {
@@ -621,7 +625,7 @@ static bool OnLinkMenu(UINT id) {
     if (id == linkmenu::ID_CATCHER_NOW) playing::SelectCatcher();
     else if (linkmenu::Change(id, &v)) SetLinkValues(v), playing::Refresh();
     else if (id == linkmenu::ID_THIS_DOMINO) SetPluginDomino(!IsPluginDomino());
-    else if (id == linkmenu::ID_VALUES) g_ourPageNext = PostMessageA(g_main, WM_COMMAND, linkmenu::kPreferences, 0);
+    else if (id == linkmenu::ID_VALUES || id == linkmenu::ID_LOOP || id == linkmenu::ID_FL_FILES) g_ourPageNext = PostMessageA(g_main, WM_COMMAND, linkmenu::kPreferences, 0);
     return true;
 }
 

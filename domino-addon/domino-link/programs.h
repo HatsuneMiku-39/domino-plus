@@ -23,7 +23,7 @@ static void Remember(const wchar_t* value, const std::wstring& exe) {   // in ou
 }
 static const wchar_t* ValueName(const wchar_t* name) { // tests don't touch the user's
 #if defined(DOMINO_LINK_TEST) || defined(DOMINO_LINK_TEST_LOOP)
-    static wchar_t test[128];
+    static thread_local wchar_t test[128];
     if (GetEnvironmentVariableW(L"DOMINO_LINK_TESTVALUE", test, 60)) return wcscat_s(test, name), test;
 #endif
     return name;

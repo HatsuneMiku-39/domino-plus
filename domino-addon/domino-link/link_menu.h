@@ -18,7 +18,8 @@ enum { ID_FIRST = 0x7E80, ID_PREROLL = ID_FIRST, ID_OFFSET = 0x7EA0, ID_TEMPO = 
        ID_CONNECT, ID_DISCONNECT, ID_LIVE_SEND, ID_LIVE_DOMINO, ID_LIVE_FL, ID_LAUNCH_FL,
        ID_PROJECT, ID_TEMPLATE = ID_PROJECT + 3, ID_LAST = 0x7EBF,
        ID_CATCHER = 0x7EA8, ID_CATCHER_FL, ID_CATCHER_FRONT, ID_PLAYING, ID_CATCHER_NOW,
-       ID_LINK_TEMPLATE };                         // two of them
+       ID_LINK_TEMPLATE,                           // two of them
+       ID_LOOP = 0x7E90, ID_FL_FILES };            // these open our page in the Preferences, like ID_VALUES
 static const wchar_t* const kPlaying = L"Show &instrument and selected channel";
 
 struct Values {

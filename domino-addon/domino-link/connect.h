@@ -7,6 +7,7 @@
 #include "../../live-sync/src/live_share.h"
 #include "hint.h"
 
+namespace loopstatus { static const wchar_t* BarEntry(); }   // loop_status.h
 namespace startfl { static void AppendProjects(HMENU m); static bool Running(); }   // start_fl.h
 
 namespace connect {
@@ -121,14 +122,14 @@ static HFONT BarFont() {
     }();
     return font;
 }
-static const wchar_t* DotText();
+static const wchar_t* DotText(UINT id);
 static bool MeasureDot(MEASUREITEMSTRUCT* m) {
     COLORREF c;
     if (m->CtlType != ODT_MENU || !DotOf(m->itemData, &c)) return false;
     HDC dc = GetDC(nullptr);
     HGDIOBJ old = SelectObject(dc, BarFont());
     RECT r = {};
-    DrawTextW(dc, DotText(), -1, &r, DT_CALCRECT | DT_SINGLELINE);
+    DrawTextW(dc, DotText(m->itemID), -1, &r, DT_CALCRECT | DT_SINGLELINE);
     SelectObject(dc, old);
     ReleaseDC(nullptr, dc);
     m->itemWidth = max(0, r.right + DotRoom(r.bottom) + 14 - GetSystemMetrics(SM_CXMENUCHECK));   // Windows adds that
@@ -143,10 +144,10 @@ static bool DrawDotEntry(DRAWITEMSTRUCT* d) {
     int back = lit ? COLOR_MENUHILIGHT : COLOR_MENUBAR;
     HGDIOBJ old = SelectObject(d->hDC, BarFont());
     FillRect(d->hDC, &d->rcItem, GetSysColorBrush(back));
-    RECT r = DrawDot(d->hDC, d->rcItem, DotText(), c, GetSysColor(back));
+    RECT r = DrawDot(d->hDC, d->rcItem, DotText(d->itemID), c, GetSysColor(back));
     SetBkMode(d->hDC, TRANSPARENT);
     SetTextColor(d->hDC, GetSysColor(lit ? COLOR_HIGHLIGHTTEXT : grey ? COLOR_3DSHADOW : COLOR_MENUTEXT));
-    DrawTextW(d->hDC, DotText(), -1, &r, DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(d->hDC, DotText(d->itemID), -1, &r, DT_VCENTER | DT_SINGLELINE);
     SelectObject(d->hDC, old);
     ExcludeClipRect(d->hDC, d->rcItem.left, d->rcItem.top, d->rcItem.right, d->rcItem.bottom);
     return true;
@@ -159,7 +160,9 @@ static bool MenuIsOpen() {
 
 static const struct { COLORREF color; const wchar_t* text; } kDots[] = {
     {RGB(140, 140, 140), L"Waiting for FL Studio"}, {RGB(38, 178, 74), L"Connected"}, {RGB(224, 52, 52), L"Not in sync"}};
-static const wchar_t* DotText() { return g_shown < 0 || g_short ? L" " : kDots[g_shown].text; }
+static const wchar_t* DotText(UINT id) {               // of our entry, or loopMIDI's
+    return id == linkmenu::ID_LOOP ? loopstatus::BarEntry() : g_shown < 0 || g_short ? L" " : kDots[g_shown].text;
+}
 
 static int DotPlace(HMENU bar) {                       // where it is or would be: right of Domino+
     int n = GetMenuItemCount(bar);

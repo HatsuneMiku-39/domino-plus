@@ -380,6 +380,7 @@ static void NoteFront() {
 
 static void WatchMouse();   // in_domino.h
 namespace playing { static void Refresh(); static void Heard(const MIDIHDR* h); }   // instrument.h
+namespace loopstatus { static void Start(); static void Refresh(); static void Opened(); }          // loop_status.h
 
 static void NotePlayback() {   // Domino sends a note or time code, or some time has passed: has playback started or stopped?
     BYTE* self = g_dom.self ? (BYTE*)*g_dom.self : nullptr;
@@ -441,6 +442,7 @@ static void RemoveNotePort(HMIDIOUT h) {
 static MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT out, UINT device, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
     MMRESULT r = g_realOpen(out, device, cb, inst, flags);
     MIDIOUTCAPSA caps;
+    if (r == MMSYSERR_NOERROR) loopstatus::Opened();
     if (r == MMSYSERR_NOERROR && out && midiOutGetDevCapsA(device, &caps, sizeof caps) == MMSYSERR_NOERROR &&
         strcmp(caps.szPname, g_syncPort) == 0)
         g_dominoSyncOut = *out;
@@ -477,6 +479,7 @@ static double TempoAtPlayhead(BYTE* self) {
 static VOID CALLBACK NextTempoTimer(HWND, UINT, UINT_PTR, DWORD) {
     NotePlayback();
     WatchMouse();
+    loopstatus::Refresh();
     playing::Refresh();
     static LONG last = 0;
     static ULONGLONG sent = 0;
@@ -831,6 +834,7 @@ static void UiStart() {   // first time Domino's message loop runs, on its UI th
     SetWindowsHookExA(WH_CALLWNDPROCRET, AfterWndProcHook, nullptr, g_mainThread);
     SetWindowsHookExA(WH_CALLWNDPROC, BeforeWndProcHook, nullptr, g_mainThread);
     if (HANDLE t = CreateThread(nullptr, 0, TempoThread, nullptr, 0, nullptr)) CloseHandle(t);
+    loopstatus::Start();
     if (g_dom.self) SetTimer(nullptr, 0, 200, NextTempoTimer);
     if (g_newProfile && !strstr(GetCommandLineA(), "/config"))   // not while Domino imports or exports settings
         g_firstStartTimer = SetTimer(nullptr, 0, 250, FirstStartTimer);

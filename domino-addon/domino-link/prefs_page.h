@@ -6,7 +6,7 @@
 // title and shows its own; when another one is chosen, it puts them back first and lets Domino go on.
 #pragma once
 
-enum { ID_AMOUNT = 0x7D42, ID_SPIN, ID_UNIT, ID_TEMPO, ID_PLUGIN = 0x7D47, ID_OFFSET = 0x7D49, ID_OFFSET_SPIN, ID_LOOP_GET, ID_LOOP_SETUP, ID_LOOP_CHECK, ID_LOOP_UNDO, ID_LOOP_TITLE, ID_KEYBOARD, ID_THEME, ID_SIZE, ID_VERSION, ID_FL_PATH, ID_FL_PICK };
+enum { ID_AMOUNT = 0x7D42, ID_SPIN, ID_UNIT, ID_TEMPO, ID_PLUGIN = 0x7D47, ID_OFFSET = 0x7D49, ID_OFFSET_SPIN, ID_LOOP_GET, ID_LOOP_SETUP, ID_LOOP_CHECK, ID_LOOP_UNDO, ID_LOOP_TITLE, ID_KEYBOARD, ID_THEME, ID_SIZE, ID_VERSION, ID_FL_PATH, ID_FL_PICK, ID_FL_SETUP, ID_FL_FILES };
 enum { ID_PAGES = 1007, ID_PAGE_PLACE = 1009 };
 static const UINT kShowOurPage = WM_APP + 0x3D2;
 static const char* const kRootProc = "DominoLinkPrefsProc";
@@ -53,10 +53,26 @@ static void ShowVersion() {
 namespace startfl {                                    // start_fl.h
 static std::wstring Program();
 static void SetProgram(const std::wstring& exe);
+static const wchar_t* FilesText();
+static void SetupFromPage(HWND owner, const std::wstring& exe);
+}
+namespace loopstatus {                                 // loop_status.h
+static void AddLine(int y);
+static void RefreshLine(HWND page);
+static bool DrawLineDot(DRAWITEMSTRUCT* d);
+}
+static void RefreshPage() {                            // what can change while the page is open
+    wchar_t now[100] = L"";
+    const wchar_t* files = startfl::FilesText();
+    GetDlgItemTextW(g_page, ID_FL_FILES, now, _countof(now));
+    if (wcscmp(now, files)) SetDlgItemTextW(g_page, ID_FL_FILES, files);
+    loopstatus::RefreshLine(g_page);
 }
 static void AskForRestart();                           // restart.h
 static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) return FALSE;
+    if (msg == WM_TIMER) return RefreshPage(), TRUE;
+    if (msg == WM_DRAWITEM && loopstatus::DrawLineDot((DRAWITEMSTRUCT*)lp)) return TRUE;
     if (msg == WM_DRAWITEM) {       // the title: fades like Domino's (a quarter circle in 256 steps), but from pink
         auto d = (DRAWITEMSTRUCT*)lp;
         int w = d->rcItem.right, h = d->rcItem.bottom;
@@ -103,6 +119,8 @@ static INT_PTR CALLBACK PageProc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (id == ID_FL_PICK && code == BN_CLICKED) {
         std::wstring exe = g_pending.fl;
         if (Pick(g_prefRoot, &exe, L"FL64.exe")) SetDlgItemTextW(page, ID_FL_PATH, exe.c_str());
+    } else if (id == ID_FL_SETUP && code == BN_CLICKED) {   // right away, not with OK
+        startfl::SetupFromPage(g_prefRoot, g_pending.fl);
     } else if (id == ID_SIZE && code == CBN_SELCHANGE) {
         int i = (int)SendMessageA((HWND)lp, CB_GETCURSEL, 0, 0);
         if (i >= 0) g_pending.size = (int)SendMessageA((HWND)lp, CB_GETITEMDATA, i, 0);
@@ -137,30 +155,32 @@ static void AddNumber(int id, int spinId, int x, int y, int value, int most, int
 
 static void FillPage() {
     const DWORD label = SS_CENTERIMAGE, list = CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
-    AddControl(L"BUTTON", L"Playing", BS_GROUPBOX, 0, 0, 257, 30);
-    AddControl(L"STATIC", L"&Pre-roll:", label, 8, 12, 66, 12);
-    AddNumber(ID_AMOUNT, ID_SPIN, 76, 11, g_pending.amount, 64, 1);
-    HWND unit = AddControl(L"COMBOBOX", L"", list, 122, 11, 62, 60, ID_UNIT);
-    AddControl(L"BUTTON", L"FL Studio", BS_GROUPBOX, 0, 35, 257, 44);
-    HWND tempo = AddControl(L"BUTTON", L"&Send tempo", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 47, 66, 10, ID_TEMPO);
-    AddControl(L"STATIC", L"Recording o&ffset:", label, 118, 46, 62, 12);
-    AddNumber(ID_OFFSET, ID_OFFSET_SPIN, 182, 45, g_pending.offset, kMaxOffset, 5);
-    AddControl(L"STATIC", L"ms", label, 228, 46, 20, 12);
-    AddControl(L"STATIC", L"Pro&gram:", label, 8, 62, 34, 12);
-    AddControl(L"EDIT", g_pending.fl.c_str(), ES_AUTOHSCROLL | WS_TABSTOP, 44, 61, 178, 13, ID_FL_PATH, WS_EX_CLIENTEDGE);
-    AddControl(L"BUTTON", L"...", BS_PUSHBUTTON | WS_TABSTOP, 225, 61, 24, 13, ID_FL_PICK);
-    AddControl(L"BUTTON", L"MIDI keyboard", BS_GROUPBOX, 0, 84, 257, 30);
-    HWND keys = AddControl(L"COMBOBOX", L"", list, 8, 95, 176, 100, ID_KEYBOARD);
-    AddControl(L"BUTTON", L"Domino Window plugin", BS_GROUPBOX, 0, 119, 257, 26);
-    HWND plugin = AddControl(L"BUTTON", L"&Opens this Domino", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 131, 244, 10, ID_PLUGIN);
-    SetWindowTextA(AddControl(L"BUTTON", L"", BS_GROUPBOX, 0, 150, 257, 32, ID_LOOP_TITLE), loop::kTitle);
+    AddControl(L"BUTTON", L"Playing", BS_GROUPBOX, 0, 0, 257, 27);
+    AddControl(L"STATIC", L"&Pre-roll:", label, 8, 11, 66, 12);
+    AddNumber(ID_AMOUNT, ID_SPIN, 76, 10, g_pending.amount, 64, 1);
+    HWND unit = AddControl(L"COMBOBOX", L"", list, 122, 10, 62, 60, ID_UNIT);
+    AddControl(L"BUTTON", L"FL Studio", BS_GROUPBOX, 0, 30, 257, 57);
+    HWND tempo = AddControl(L"BUTTON", L"&Send tempo", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 42, 66, 10, ID_TEMPO);
+    AddControl(L"STATIC", L"Recording o&ffset:", label, 118, 41, 62, 12);
+    AddNumber(ID_OFFSET, ID_OFFSET_SPIN, 182, 40, g_pending.offset, kMaxOffset, 5);
+    AddControl(L"STATIC", L"ms", label, 228, 41, 20, 12);
+    AddControl(L"STATIC", L"Pro&gram:", label, 8, 56, 34, 12);
+    AddControl(L"EDIT", g_pending.fl.c_str(), ES_AUTOHSCROLL | WS_TABSTOP, 44, 55, 178, 13, ID_FL_PATH, WS_EX_CLIENTEDGE);
+    AddControl(L"BUTTON", L"...", BS_PUSHBUTTON | WS_TABSTOP, 225, 55, 24, 13, ID_FL_PICK);
+    AddControl(L"STATIC", L"", label, 8, 71, 176, 12, ID_FL_FILES);
+    AddControl(L"BUTTON", L"&Run setup", BS_PUSHBUTTON | WS_TABSTOP, 191, 70, 58, 14, ID_FL_SETUP);
+    AddControl(L"BUTTON", L"MIDI keyboard", BS_GROUPBOX, 0, 90, 257, 27);
+    HWND keys = AddControl(L"COMBOBOX", L"", list, 8, 100, 176, 100, ID_KEYBOARD);
+    AddControl(L"BUTTON", L"Domino Window plugin", BS_GROUPBOX, 0, 120, 257, 23);
+    HWND plugin = AddControl(L"BUTTON", L"&Opens this Domino", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 130, 244, 10, ID_PLUGIN);
+    SetWindowTextA(AddControl(L"BUTTON", L"", BS_GROUPBOX, 0, 146, 257, 27, ID_LOOP_TITLE), loop::kTitle);
     const wchar_t* loopButtons[] = {L"Down&load", L"Set &up", L"Chec&k", L"U&ndo setup"};
-    for (int i = 0; i < 4; i++) AddControl(L"BUTTON", loopButtons[i], BS_PUSHBUTTON | WS_TABSTOP, 8 + 61 * i, 162, 58, 14, ID_LOOP_GET + i);
-    AddControl(L"STATIC", L"", 0, 2, 188, 96, 10, ID_VERSION);
+    for (int i = 0; i < 4; i++) AddControl(L"BUTTON", loopButtons[i], BS_PUSHBUTTON | WS_TABSTOP, 8 + 61 * i, 155, 58, 14, ID_LOOP_GET + i);
+    AddControl(L"STATIC", L"", 0, 2, 177, 96, 10, ID_VERSION);
     ShowVersion();
     if (HasSize()) {
-        AddControl(L"STATIC", L"Si&ze:", SS_CENTERIMAGE, 102, 187, 20, 12);
-        HWND size = AddControl(L"COMBOBOX", L"", list, 124, 186, 58, 90, ID_SIZE);
+        AddControl(L"STATIC", L"Si&ze:", SS_CENTERIMAGE, 102, 176, 20, 12);
+        HWND size = AddControl(L"COMBOBOX", L"", list, 124, 175, 58, 90, ID_SIZE);
         for (int s : kSizes) {
             char t[16];
             sprintf_s(t, "%d %%", s);
@@ -169,7 +189,10 @@ static void FillPage() {
             if (s <= g_pending.size) SendMessageA(size, CB_SETCURSEL, i, 0);
         }
     }
-    if (ThemesWindow()) AddControl(L"BUTTON", L"&Theme...", BS_PUSHBUTTON | WS_TABSTOP, 191, 186, 58, 14, ID_THEME);
+    if (ThemesWindow()) AddControl(L"BUTTON", L"&Theme...", BS_PUSHBUTTON | WS_TABSTOP, 191, 175, 58, 14, ID_THEME);
+    loopstatus::AddLine(190);
+    RefreshPage();
+    SetTimer(g_page, 1, 1000, nullptr);
     g_keyboards = KeyboardChoices(&g_keyboard);
     g_newKeyboard = g_keyboard;
     g_moveKeyboard = false;

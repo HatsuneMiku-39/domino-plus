@@ -76,6 +76,74 @@ static bool HasScript() {                              // Domino Link's script i
     return false;
 }
 
+// Are the script and the plugin in FL Studio the ones of this Domino+? fl-studio-setup.cmd copies them as they are.
+enum Files { SAME, OUTDATED, NOT_THERE, NOT_KNOWN };
+static Files Compare(const std::wstring& ours, const std::wstring& theirs) {
+    if (!IsFile(ours)) return NOT_KNOWN;               // Domino without the rest of the download
+    if (!IsFile(theirs)) return NOT_THERE;
+    std::string text[2];
+    FILETIME time[2] = {};
+    for (int i = 0; i < 2; i++) {
+        HANDLE f = CreateFileW((i ? theirs : ours).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return NOT_KNOWN;
+        DWORD got = 0;
+        text[i].resize(min(GetFileSize(f, nullptr), 16u << 20));
+        bool ok = !text[i].empty() && ReadFile(f, &text[i][0], (DWORD)text[i].size(), &got, nullptr) && got == text[i].size();
+        GetFileTime(f, nullptr, nullptr, &time[i]);
+        CloseHandle(f);
+        if (!ok) return NOT_KNOWN;
+    }
+    if (text[0] == text[1]) return SAME;
+    return CompareFileTime(&time[1], &time[0]) > 0 ? NOT_KNOWN : OUTDATED;   // a newer one is from a newer Domino+
+}
+static Files ScriptState() {
+    static const wchar_t kScript[] = L"Domino Link\\device_DominoLink.py";
+    std::wstring theirs;
+    for (auto& f : DataFolders())
+        if (theirs.empty() && IsFile(f + L"Settings\\Hardware\\" + kScript)) theirs = f + L"Settings\\Hardware\\" + kScript;
+    return Compare(Package() + L"setup\\fl-studio-script\\" + kScript, theirs);
+}
+static int MajorVersion(const std::wstring& exe);
+static Files PluginState() {
+    static const wchar_t kPlugin[] = L"Domino Live\\Domino Live_x64.dll";
+    std::wstring exe = Program();
+    if (exe.empty()) return NOT_KNOWN;
+    Files s = Compare(Package() + L"live-sync\\dist\\" + kPlugin, Folder(exe) + L"Plugins\\Fruity\\Effects\\" + kPlugin);
+    return s == NOT_THERE && MajorVersion(exe) < 26 ? NOT_KNOWN : s;   // live sync needs FL Studio 2026
+}
+static const wchar_t* FilesText() {                    // for the page
+    Files script = ScriptState(), plugin = PluginState();
+    if (script == OUTDATED || plugin == OUTDATED) return L"Domino+'s files in FL are outdated.";
+    if (script == NOT_THERE) return L"FL isn't set up for Domino+ yet.";
+    if (plugin == NOT_THERE) return L"Domino Live isn't in FL yet.";
+    return script == SAME ? L"Domino+'s files in FL are up to date." : L"";
+}
+static void AppendFiles(HMENU m) {                     // what can be updated leads to the page with the button for it
+    const struct { Files state; const wchar_t* name; } all[] = {{ScriptState(), L"FL script"}, {PluginState(), L"Domino Live plugin"}};
+    bool any = false;
+    for (auto& f : all) {
+        if (f.state == NOT_KNOWN) continue;
+        if (!any) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        any = true;
+        std::wstring text = std::wstring(f.name) + (f.state == SAME ? L": up to date" : f.state == OUTDATED ? L": outdated" : L": not installed");
+        AppendMenuW(m, MF_STRING | (f.state == SAME ? MF_GRAYED : 0), linkmenu::ID_FL_FILES, text.c_str());
+    }
+}
+
+static bool RunSetup(HWND owner) {                     // false: this Domino has no setup file next to it
+    std::wstring setup = Package() + L"setup\\fl-studio-setup.cmd";
+    if (!IsFile(setup)) return false;
+#ifdef DOMINO_LINK_TEST
+    if (GetEnvironmentVariableW(L"DOMINO_LINK_FLDATA", nullptr, 0)) return Log("test: would run %ls", setup.c_str()), true;
+#endif
+    ShellExecuteW(owner, L"open", setup.c_str(), nullptr, Folder(setup).c_str(), SW_SHOWNORMAL);
+    return true;
+}
+static void SetupFromPage(HWND owner, const std::wstring& exe) {   // the setup file looks for FL Studio where the setting says
+    if (IsFile(exe)) SetProgram(exe);
+    if (!RunSetup(owner)) MessageBoxW(owner, L"Run setup\\fl-studio-setup.cmd from the Domino+ download.", L"Domino+", MB_OK | MB_ICONINFORMATION);
+}
+
 static bool Running() {
     HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W e = {sizeof e};
@@ -197,10 +265,10 @@ static void Start(const std::wstring& project, int which = 0) {   // empty: a ne
     if (live ? !IsFile(Folder(exe) + L"Plugins\\Fruity\\Effects\\Domino Live\\Domino Live_x64.dll") : project.empty() && !HasScript()) {
         int version = MajorVersion(exe);
         if (live && version && version < 26) return Say(L"Domino Live needs FL Studio 2026 or newer.");
-        std::wstring setup = Package() + L"setup\\fl-studio-setup.cmd", what = live ? L"Domino Live" : L"Domino Link";
-        if (!IsFile(setup)) return Say((L"FL Studio isn't set up for " + what + L" yet: run setup\\fl-studio-setup.cmd from the Domino+ download first.").c_str());
+        std::wstring what = live ? L"Domino Live" : L"Domino Link";
+        if (!IsFile(Package() + L"setup\\fl-studio-setup.cmd")) return Say((L"FL Studio isn't set up for " + what + L" yet: run setup\\fl-studio-setup.cmd from the Domino+ download first.").c_str());
         if (MessageBoxW(g_main, (L"FL Studio isn't set up for " + what + L" yet. Set it up now?\n\nWhen it is done, click this again.").c_str(), L"Domino+", MB_YESNO | MB_ICONQUESTION) == IDYES)
-            ShellExecuteW(g_main, L"open", setup.c_str(), nullptr, Folder(setup).c_str(), SW_SHOWNORMAL);
+            RunSetup(g_main);
         return;
     }
     if (live) connect::Connect(true);

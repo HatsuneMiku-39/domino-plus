@@ -110,11 +110,14 @@ start it first.
 
 ## Problems
 
-- **No sound:** is loopMIDI running? Then click **File → Preferences → Domino+ → Check**.
+- **No sound:** a red dot at the top of Domino says what is wrong with loopMIDI. No dot? Click
+  **Domino+ → Settings → Check**.
+- **FL's files are outdated:** **Domino+ → FL Studio** shows it at the bottom. Close FL, then click
+  **Domino+ → Settings → Run setup**.
 - **All tracks play on one instrument in FL:** set its **Receive notes from** to one MIDI channel.
 - **No modulation or pitch bend in FL:** press Stop. FL's hint bar says if an instrument is missing, or
   if two always play together and one needs `A01` in front of its name.
-- **loopMIDI or FL Studio isn't found:** click **File → Preferences → Domino+**. For loopMIDI, click
+- **loopMIDI or FL Studio isn't found:** click **Domino+ → Settings**. For loopMIDI, click
   **Set up** and choose `loopMIDI.exe`. For FL, choose `FL64.exe` at **Program**.
 - **No Domino+ page:** `version.dll` and the folder `addons` must be next to `Domino.exe`.
 - **Something else:** [open an issue](https://github.com/HatsuneMiku-39/domino-plus/issues).

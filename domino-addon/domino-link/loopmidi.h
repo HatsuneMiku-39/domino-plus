@@ -1,7 +1,7 @@
 // The loopMIDI buttons on the page "Domino+": Download, Set up, Check, Undo setup. Part of addon.cpp.
 //
-// loopMIDI makes the ports Domino plays into. Without them Domino is silent and doesn't say why. Nothing here runs
-// by itself, only when a button is pressed. loopMIDI keeps its list of ports in the registry, reads it when it
+// loopMIDI makes the ports Domino plays into. Without them Domino is silent and doesn't say why. The buttons
+// only do something when they are pressed; loop_status.h shows whether it works. loopMIDI keeps its list of ports in the registry, reads it when it
 // starts and writes it when it exits. So it has to be closed while the list is changed; the user does that.
 // loopMIDI isn't part of the download: its author doesn't allow passing it on without asking.
 #pragma once
@@ -33,6 +33,10 @@ static Names Ports() {   // "1".."16", "SysEx"
 #endif
     for (int i = 1; i <= count; i++) n.push_back(kPrefix + std::to_string(i));
     n.push_back(std::string(kPrefix) + "SysEx");
+#ifdef DOMINO_LINK_TEST_LOOP
+    char other[64];                                    // a port that has the name of one of these, but isn't loopMIDI's
+    if (GetEnvironmentVariableA("DOMINO_LINK_OTHER_PORT", other, sizeof other)) n.push_back(other);
+#endif
     return n;
 }
 

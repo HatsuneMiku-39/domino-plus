@@ -141,7 +141,7 @@ static void Refresh() {                                // every 200 ms, and when
     std::wstring wanted = g_set.showPlaying ? Text(28) : L"";
     RECT r;
     GetWindowRect(g_main, &r);
-    int others = connect::g_shown * 2 + connect::g_short;
+    int others = connect::g_shown * 2 + connect::g_short + loopstatus::BarRoom() * 16;
     if (r.right - r.left != width || others != items || wanted.size() < g_wanted.size()) g_smaller = 0;   // more room
     else if (wanted == g_wanted && There(bar) && Fits()) return;
     width = r.right - r.left;
