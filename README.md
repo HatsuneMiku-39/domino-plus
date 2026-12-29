@@ -47,8 +47,9 @@ ports `1` to `16` and `SysEx` (scroll down to see them all).
    ![The channels in FL Studio](images/fl-channels.png)
 
 In your own project, right-click a channel, click **Receive notes from** and pick the port and MIDI
-channel. Its name doesn't matter. Domino tracks without an instrument stay silent, and FL's hint bar at
-the top left names them after Stop.
+channel. Its name doesn't matter. Domino tracks without an instrument stay silent: while Domino
+plays, Domino Link selects the channel `catcher` (or none, if there is no catcher) and goes back to yours
+after Stop.
 
 FL Studio 21 only: in Domino, click **Domino+ → FL Studio → Recording offset → 50 ms**.
 
