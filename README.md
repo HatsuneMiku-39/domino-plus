@@ -51,6 +51,10 @@ channel. Its name doesn't matter. Domino tracks without an instrument stay silen
 plays and while you work in it, Domino Link selects the channel `catcher` (or none, if there is no
 catcher), then yours again. To switch that off: **Domino+ → FL Studio → Select catcher …**.
 
+On the right of Domino's menu bar you see which instrument plays the selected track, and which channel is
+selected in FL. A new instrument shows up after its first notes. To hide it: **Domino+ → FL Studio → Show
+instrument and selected channel**.
+
 FL Studio 21 only: in Domino, click **Domino+ → FL Studio → Recording offset → 50 ms**.
 
 ### Other music programs

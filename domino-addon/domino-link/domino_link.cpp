@@ -53,6 +53,7 @@ struct Settings {
     int catcher = 1;     // the FL script selects the catcher when playback is started in Domino
     int catcherFl = 1;   // and when it is started in FL Studio
     int catcherFront = 1;   // and all the time while the user works in Domino
+    int showPlaying = 1;    // the selected track's instrument and FL's selected channel in the menu bar (instrument.h)
     int size = 100;      // of Domino in %, for "Domino Size.dll"
     std::wstring fl;     // where FL64.exe is, while the Preferences are open (kept in the registry)
     bool plugin = false; // FL Studio's Domino Window plugin opens this Domino (kept in the registry)
@@ -90,6 +91,7 @@ static void LoadSettings() {
     g_set.catcher = GetPrivateProfileIntA("Catcher", "Select", 1, g_ini) ? 1 : 0;
     g_set.catcherFl = GetPrivateProfileIntA("Catcher", "SelectFromFL", 1, g_ini) ? 1 : 0;
     g_set.catcherFront = GetPrivateProfileIntA("Catcher", "SelectInDomino", 1, g_ini) ? 1 : 0;
+    g_set.showPlaying = GetPrivateProfileIntA("Look", "ShowInstrument", 1, g_ini) ? 1 : 0;
     if (g_set.offset < 0) g_set.offset = 0;
     if (g_set.offset > kMaxOffset) g_set.offset = kMaxOffset;
     if (g_set.amount < 0) g_set.amount = 0;
@@ -112,6 +114,7 @@ static void SaveSettings() {
     WritePrivateProfileStringA("Catcher", "Select", g_set.catcher ? "1" : "0", g_ini);
     WritePrivateProfileStringA("Catcher", "SelectFromFL", g_set.catcherFl ? "1" : "0", g_ini);
     WritePrivateProfileStringA("Catcher", "SelectInDomino", g_set.catcherFront ? "1" : "0", g_ini);
+    WritePrivateProfileStringA("Look", "ShowInstrument", g_set.showPlaying ? "1" : "0", g_ini);
     sprintf_s(v, "%d", g_set.size);
     WritePrivateProfileStringA("Look", "Size", g_set.size == 100 ? nullptr : v, g_ini);
 }
@@ -376,6 +379,7 @@ static void NoteFront() {
 }
 
 static void WatchMouse();   // in_domino.h
+namespace playing { static void Refresh(); }   // instrument.h
 
 static void NotePlayback() {   // Domino sends a note or time code, or some time has passed: has playback started or stopped?
     BYTE* self = g_dom.self ? (BYTE*)*g_dom.self : nullptr;
@@ -473,6 +477,7 @@ static double TempoAtPlayhead(BYTE* self) {
 static VOID CALLBACK NextTempoTimer(HWND, UINT, UINT_PTR, DWORD) {
     NotePlayback();
     WatchMouse();
+    playing::Refresh();
     static LONG last = 0;
     static ULONGLONG sent = 0;
     BYTE* self = (BYTE*)*g_dom.self;
@@ -642,7 +647,7 @@ static void SetPluginDomino(bool on) {   // off: the plugin asks again
 static void NoteSettings();
 
 static linkmenu::Values LinkValues() { return {g_set.amount, g_set.unit, g_set.offset, g_set.sendTempo != 0, g_dom.ok, g_set.catcher != 0,
-                                                      g_set.catcherFl != 0, g_set.catcherFront != 0}; }
+                                                      g_set.catcherFl != 0, g_set.catcherFront != 0, g_set.showPlaying != 0}; }
 
 static void KeepSettings() {
     SaveSettings();
@@ -662,6 +667,7 @@ static void SetLinkValues(const linkmenu::Values& v) {
     g_set.catcher = v.catcher;
     g_set.catcherFl = v.catcherFl;
     g_set.catcherFront = v.catcherFront;
+    g_set.showPlaying = v.playing;
     KeepSettings();
     if (!told) TellCatcherAll();
 }

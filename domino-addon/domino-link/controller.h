@@ -578,6 +578,7 @@ static void RefreshTitle() {   // "MIDI Controller: <the one Domino uses>"
 
 #include "connect.h"
 #include "start_fl.h"
+#include "instrument.h"
 
 // The "Domino+" menu (link_menu.h), right of MIDI Controller
 static void NoteSettings() {   // for the plugins
@@ -599,6 +600,7 @@ static void FillLinkMenu() {
     AppendMenuW(fl, MF_STRING | (g_set.catcher ? MF_CHECKED : 0), linkmenu::ID_CATCHER, L"&Select catcher when Domino records");
     AppendMenuW(fl, MF_STRING | (g_set.catcherFl ? MF_CHECKED : 0), linkmenu::ID_CATCHER_FL, L"Select catcher when &FL records");
     AppendMenuW(fl, MF_STRING | (g_set.catcherFront ? MF_CHECKED : 0), linkmenu::ID_CATCHER_FRONT, L"Select catcher &while in Domino");
+    AppendMenuW(fl, MF_STRING | (g_set.showPlaying ? MF_CHECKED : 0), linkmenu::ID_PLAYING, linkmenu::kPlaying);
     AppendMenuW(g_linkMenu, MF_POPUP | MF_STRING, (UINT_PTR)fl, L"&FL Studio");
     AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_linkMenu, MF_STRING | (IsPluginDomino() ? MF_CHECKED : 0), linkmenu::ID_THIS_DOMINO,
@@ -616,7 +618,7 @@ static bool OnLinkMenu(UINT id) {
     if (connect::OnMenu(id)) return true;
     if (startfl::OnMenu(id)) return true;
     linkmenu::Values v = LinkValues();
-    if (linkmenu::Change(id, &v)) SetLinkValues(v);
+    if (linkmenu::Change(id, &v)) SetLinkValues(v), playing::Refresh();
     else if (id == linkmenu::ID_THIS_DOMINO) SetPluginDomino(!IsPluginDomino());
     else if (id == linkmenu::ID_VALUES) g_ourPageNext = PostMessageA(g_main, WM_COMMAND, linkmenu::kPreferences, 0);
     return true;
@@ -641,6 +643,10 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_INITMENUPOPUP && (HMENU)wp == connect::g_menu) {
         connect::Fill();
+        return 0;
+    }
+    if (msg == WM_INITMENUPOPUP && (HMENU)wp == playing::g_menu) {
+        playing::Fill();
         return 0;
     }
     if (msg == WM_MEASUREITEM && connect::MeasureDot((MEASUREITEMSTRUCT*)lp)) return TRUE;
@@ -703,5 +709,6 @@ static void AddMenu() {   // from the message loop, once the main window is ther
     NoteSettings();
     RefreshTitle();
     connect::Start();
+    playing::g_menu = CreatePopupMenu();
     DrawMenuBar(g_main);
 }

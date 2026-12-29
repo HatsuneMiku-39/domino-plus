@@ -161,6 +161,15 @@ static const struct { COLORREF color; const wchar_t* text; } kDots[] = {
     {RGB(140, 140, 140), L"Waiting for FL Studio"}, {RGB(38, 178, 74), L"Connected"}, {RGB(224, 52, 52), L"Not in sync"}};
 static const wchar_t* DotText() { return g_shown < 0 || g_short ? L" " : kDots[g_shown].text; }
 
+static int DotPlace(HMENU bar) {                       // where it is or would be: right of Domino+
+    int n = GetMenuItemCount(bar);
+    for (int i = 0; i < n; i++)
+        if (GetSubMenu(bar, i) == g_menu) return i;
+    for (int i = 0; i < n; i++)
+        if (GetSubMenu(bar, i) == g_linkMenu) return i + 1;
+    return n;
+}
+
 static void PutDot(int state, bool text) {             // -1 = none
     static HBITMAP pictures[3] = {};
     HMENU bar = g_main ? GetMenu(g_main) : nullptr;
@@ -178,7 +187,7 @@ static void PutDot(int state, bool text) {             // -1 = none
         i.dwItemData = kDotMark | d.color;
         i.hbmpItem = pictures[state];
         if (g_mode == 1) i.fMask ^= MIIM_BITMAP | MIIM_FTYPE, i.fType = MFT_OWNERDRAW;
-        InsertMenuItemW(bar, GetMenuItemCount(bar), TRUE, &i);
+        InsertMenuItemW(bar, DotPlace(bar), TRUE, &i);
     }
     DrawMenuBar(g_main);
 }
@@ -194,7 +203,7 @@ static void ShowDot(int state) {                       // always right of Domino
     if (again) g_mode = BarMode(), g_wide[0] = g_wide[1] = g_wide[2] = 0;
     RECT before, dot;
     MENUBARINFO all = {sizeof all};
-    int last = GetMenuItemCount(bar) - (g_shown >= 0 ? 2 : 1);
+    int last = DotPlace(bar) - 1;
     bool known = GetMenuItemRect(g_main, bar, last, &before) && GetMenuBarInfo(g_main, OBJID_MENU, 0, &all);
     bool fits = !known || !g_wide[state] || before.right + g_wide[state] <= all.rcBar.right;
     if (again || state != g_shown || g_short == fits) PutDot(state, fits);
@@ -220,7 +229,7 @@ static void Refresh() {
     ShowDot(state);
     RECT dot;
     HMENU bar = g_main ? GetMenu(g_main) : nullptr;
-    bool seen = state >= 0 && g_shown >= 0 && bar && IsWindowVisible(g_main) && !IsIconic(g_main) && GetMenuItemRect(g_main, bar, GetMenuItemCount(bar) - 1, &dot);
+    bool seen = state >= 0 && g_shown >= 0 && bar && IsWindowVisible(g_main) && !IsIconic(g_main) && GetMenuItemRect(g_main, bar, DotPlace(bar), &dot);
     hint::Look(seen ? &dot : nullptr, state == CONNECT_OK, MenuIsOpen(), NextStep);
 }
 static VOID CALLBACK Timer(HWND, UINT, UINT_PTR, DWORD) { Refresh(); }

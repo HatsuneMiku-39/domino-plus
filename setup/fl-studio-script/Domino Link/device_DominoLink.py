@@ -15,6 +15,7 @@
 #     of the same MIDI input (its port and MIDI channel), whatever it is called
 #   * while Domino plays, the channel "catcher" is selected (or none, without a catcher), because FL plays notes that
 #     no instrument is set to on the selected one. FL's hint bar names them after Stop
+#   * Domino's menu bar shows which instrument plays the selected track, and which channel is selected in FL
 # Because FL really runs its transport, FL can record what Domino plays.
 #
 # How it works: Domino sends MIDI Time Code (MTC) while it plays
@@ -43,6 +44,11 @@ try:
     _clock = time.perf_counter
 except Exception:  # FL's embedded Python normally has time; fall back just in case
     _clock = None
+
+try:
+    import mmap
+except Exception:  # then Domino's menu bar doesn't show the instruments
+    mmap = None
 
 # ---------------------------------------------------------------- settings --
 STOP_TIMEOUT_MS = 200      # time code silent this long = Domino stopped
@@ -501,6 +507,9 @@ class PortRouter:
         self.peeks = []              # (time, levels) seen by OnIdle, for the MIDI thread
         self.alone = set()           # hints: MIDI channels that played and may have no instrument
         self.shared = False          # they are heard on a selected channel without a MIDI input
+        self.names = None            # for Domino's menu bar
+        self.named_at = -10.0
+        self.none = set()            # MIDI channels without an instrument
         self.forget()
 
     def forget(self):
@@ -517,6 +526,7 @@ class PortRouter:
         self.looked = 0.0
         self.sure = {}               # MIDI channel -> notes of it alone that started an instrument
         self.quiet = {}              # (MIDI channel, FL channel) -> held notes during which it was silent
+        self.none = set()
         self.slow = False            # instruments answer too late to tell
 
     # ------------------------------------------------- FL's channels --
@@ -545,10 +555,13 @@ class PortRouter:
         if fresh:
             known, self.inputs, self.named = fresh
             old, self.known = self.known, known
-            renamed = [port for _, port in known] == [port for _, port in old] and sorted(known) != sorted(old)
-            if known != old and not renamed:     # channels were added, removed, moved or given another input: start over
+            if self.moved(known, old):           # channels were added, removed, moved or given another input: start over
                 self.forget()
                 self.aside, self.instead, self.theirs = [], None, False
+
+    def moved(self, known, old):
+        renamed = [port for _, port in known] == [port for _, port in old] and sorted(known) != sorted(old)
+        return known != old and not renamed
 
     def selected(self):
         try:
@@ -791,6 +804,47 @@ class PortRouter:
                 pass                                         # a channel was just removed
         if SHOW_HINTS:
             self.tell(now)
+        if self.names and not 0 <= now - self.named_at < 0.3:
+            self.named_at = now
+            try:
+                self.names.write([self.selection()] + self.instruments())
+            except Exception:
+                self.built = -10.0
+
+    # ------------------------------------------- for Domino's menu bar --
+    def selection(self):
+        """The channel that is selected in FL."""
+        try:
+            i, more = channels.selectedChannel(1, 0, 1), channels.selectedChannel(1, 1, 1)
+        except TypeError:
+            i, more = channels.selectedChannel(), -1
+        if i < 0:
+            return '-'
+        return '=' + anywhere(channels.getChannelName, i) + (' + others' if more >= 0 and more != i else '')
+
+    def instruments(self):
+        """What plays MIDI channels 1..16. Only looks: the MIDI thread may be changing it."""
+        fresh, old = self.fresh, self.known
+        known, inputs, named = fresh or (old, self.inputs, self.named)
+        same = not self.moved(known, old)
+        alone = all(port == -2 or port > 0 for _, port in known)
+        names = []
+        for c in range(1, 17):
+            found = self.found.get(c, ()) if same else ()
+            if not found and c in named and not (same and (c, named[c]) in self.not_it):
+                found = (named[c],)
+            if found:
+                self.none.discard(c)
+                names.append('=' + ' + '.join(known[i][0] for i in found))
+                continue
+            if not inputs and alone:                         # nothing is set to this port
+                names.append('-')
+                continue
+            if same and c in self.latest and self.nobody(c, 2):
+                self.none.add(c)
+            ruled_out = self.played.get(c, 0) >= 4 and all(i in self.lasts and (c, i) in self.not_it for i in inputs)
+            names.append('-' if same and (c in self.none or ruled_out) else '?')
+        return names
 
     def tell(self, now):
         """What reaches nothing, in FL's hint bar. FL shows every note there, so only once the notes have stopped."""
@@ -919,6 +973,40 @@ class PortRouter:
             self.built = -10.0           # the channel is gone
 
 
+class Names:
+    """Which instrument plays each MIDI channel of this port and which channel is selected, for Domino's menu bar.
+
+    The Domino Link add-on (instrument.h) reads it from shared memory. 2048 bytes for each port: a lock (odd while this
+    writes), a beat (changes as long as FL is there), the selected channel, then the instruments of MIDI channels 1..16.
+    Names are 64 bytes: '=' and the name, '-' for none, '?' for not known yet."""
+
+    PART, TEXT = 2048, 64
+
+    def __init__(self, port, name='Local\\DominoLinkNames1'):
+        self.at = (port - 1) * self.PART
+        self.memory = mmap.mmap(-1, 16 * self.PART, tagname=name)
+
+    def number(self, at):
+        return int.from_bytes(self.memory[at:at + 4], 'little')
+
+    def put(self, at, n):
+        self.memory[at:at + 4] = (n & 0x7FFFFFFF).to_bytes(4, 'little')
+
+    def text(self, name):
+        return name.encode('utf-8', 'ignore')[:self.TEXT - 1].decode('utf-8', 'ignore').encode('utf-8').ljust(self.TEXT, b'\0')
+
+    def write(self, names):
+        lock = self.number(self.at) | 1
+        self.put(self.at, lock)
+        self.memory[self.at + 8:self.at + 8 + len(names) * self.TEXT] = b''.join(self.text(n) for n in names)
+        self.put(self.at + 4, self.number(self.at + 4) + 1 or 1)
+        self.put(self.at, lock + 1)
+
+    def close(self):
+        self.put(self.at + 4, 0)
+        self.memory.close()
+
+
 def slot_of(name):
     """'A01' / 'B10 drums' -> (port 1..16, MIDI channel 1..16)"""
     name = (name or '').strip()
@@ -954,6 +1042,10 @@ def OnInit():
         if FORWARD_CONTROLLERS:
             _router = PortRouter(port, _clock or _tick_clock)
             _router.rebuild()
+            try:
+                _router.names = Names(port)
+            except Exception:
+                pass
         return
     _link = Link(_clock or _tick_clock)
     _link.fl_playing = transport.isPlaying()
@@ -974,6 +1066,8 @@ def OnDeInit():
             _router.back()
         except Exception:
             pass
+        if _router.names:
+            _router.names.close()
     _link = None
     _router = None
 
