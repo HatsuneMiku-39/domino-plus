@@ -27,6 +27,7 @@
 #include "fl_python.h"
 #include "live_share.h"
 #include "merge.h"
+#include "names.h"
 #include "projects.h"
 #include <algorithm>
 #include <map>
@@ -46,18 +47,6 @@ struct Saved {                                     // the plugin's data in the p
     uint64_t stamp;                                // another one with every save
 };
 
-static std::string PartName(int part) {
-    char n[8];
-    sprintf_s(n, "%c%02d", 'A' + part / 16, part % 16 + 1);
-    return n;
-}
-static int PartOf(const char* name) {              // "A01", "B10 drums" -> 0..255, else -1
-    while (*name == ' ') name++;
-    int port = (name[0] & ~32) - 'A';
-    if (port < 0 || port > 15 || name[1] < '0' || name[1] > '9' || name[2] < '0' || name[2] > '9' || (name[3] >= '0' && name[3] <= '9')) return -1;
-    int channel = (name[1] - '0') * 10 + name[2] - '0';
-    return channel >= 1 && channel <= 16 ? port * 16 + channel - 1 : -1;
-}
 static const char kOldPattern[] = "Domino ";       // patterns were called "Domino A01" first
 static int PatternPart(const std::string& name, bool& old) {
     old = !name.compare(0, 7, kOldPattern);
@@ -78,7 +67,6 @@ static std::string PyText(const std::string& s) {  // as Python code
     for (unsigned char k : s) sprintf_s(h, "%02x", k), hex += h;
     return "bytes.fromhex('" + hex + "').decode('utf-8', 'replace')";
 }
-static bool IsCatcher(const std::string& name) { return !_strnicmp(name.c_str(), "catcher", 7); }   // the template's silent channel
 static uint64_t Hash(const void* data, size_t n, uint64_t h = 14695981039346656037ull) {
     for (const uint8_t* p = (const uint8_t*)data; n; n--) h = (h ^ *p++) * 1099511628211ull;
     return h;
@@ -124,6 +112,7 @@ struct Live : FlPlugin {
     bool scripts = false, recording = false, songMode = true;
     bool oldScript = false;                        // the Domino Link script would start and move FL as well
     int flPpq = 0, lastPart = -1;
+    Kept kept;                                     // channels whose name lost its "A01" to an instrument
     double flTempo = 120;
     LONG run = 0, running = 0, looped[2] = {0, 0};   // what FL was told last
     bool loopSet = false;
@@ -623,6 +612,12 @@ struct Live : FlPlugin {
                 lastPart = (std::max)(lastPart, p);
             }
         }
+        kept.Look(channelNames);
+        for (auto& i : kept.lost) {
+            int& channel = slots[i.second].channel;
+            if (channel < 0 || i.first < channel) channel = i.first;
+            lastPart = (std::max)(lastPart, i.second);
+        }
         for (int p = 0; p < 256; p++) {
             slots[p].pattern = picks[p].pattern;
             patternFree[p] = picks[p].alone;
@@ -644,6 +639,7 @@ struct Live : FlPlugin {
         ULONGLONG now = GetTickCount64();
         if (opening) {
             ForgetFl();
+            kept.Forget();
             for (NotesPtr& b : base) b = nullptr;
             for (auto& i : named) i.clear();
             for (auto& i : namedPattern) i.clear();
@@ -988,6 +984,26 @@ struct Live : FlPlugin {
             }
         }
     }
+    bool Rename(int c, const std::string& name) {
+        std::string at = std::to_string(c), out;
+        if (!py::Run("import channels\nif " + at + " < channels.channelCount(1) and channels.getChannelName(" + at + ", 1) == " + PyText(channelNames[c]) +
+                     ":\n    channels.setChannelName(" + at + ", " + PyText(name) + ", 1)\n    say(1)", out) || out != "1") {
+            nextTable = 0;                         // the channels changed since the table was read
+            return false;
+        }
+        channelNames[c] = name;
+        undoKnown = false;                         // it may be a step in FL's undo history
+        return true;
+    }
+    void KeepNames() {                             // "FLEX", which was picked on A01, becomes "A01 FLEX"
+        if (opened || !saves.empty()) return;
+        for (int c = 0; c < (int)channelNames.size(); c++) {
+            std::string name = kept.NewName(c);
+            if (name.empty()) continue;
+            if (!Rename(c, name)) return;
+            kept.Given(c, name);
+        }
+    }
     // Domino's track names, after "A01" in the names of FL's channels and patterns. A name changed in FL stays until
     // Domino's changes.
     void WriteNames() {
@@ -997,16 +1013,10 @@ struct Live : FlPlugin {
             if (c >= 0 && slots[p].pattern && !NamePattern(p)) return;
             if (names[p] == named[p] || c < 0 || c >= (int)channelNames.size()) continue;
             if (PartOf(channelNames[c].c_str()) != p) continue;   // found by its mixer track: it has a name of its own
-            std::string name = PartName(p) + (names[p].empty() ? "" : " " + names[p]), out;
+            std::string name = PartName(p) + (names[p].empty() ? "" : " " + names[p]);
             if (name != channelNames[c]) {
-                std::string at = std::to_string(c);
-                if (!py::Run("import channels\nif " + at + " < channels.channelCount(1) and channels.getChannelName(" + at + ", 1) == " + PyText(channelNames[c]) +
-                             ":\n    channels.setChannelName(" + at + ", " + PyText(name) + ", 1)\n    say(1)", out) || out != "1") {
-                    nextTable = 0;                 // the channels changed since the table was read
-                    return;
-                }
-                channelNames[c] = name;
-                undoKnown = false;                 // it may be a step in FL's undo history
+                if (!Rename(c, name)) return;
+                kept.names[c] = name;
             }
             named[p] = names[p];
         }
@@ -1122,7 +1132,7 @@ struct Live : FlPlugin {
         Follow(scripts && !oldScript && version && !paused && !tooMany && !share->failed && flPpq > 0 && lastPart >= 0);
         if (scripts && version && !paused && !tooMany && !share->failed && flPpq > 0) {
             SendChanges(now);
-            if (!recording) Write(), WriteNames();
+            if (!recording) Write(), KeepNames(), WriteNames();
         }
         Report();
     }

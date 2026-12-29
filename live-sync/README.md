@@ -19,7 +19,7 @@ controllers and pitch bend.
 
 1. Close FL Studio and double-click `setup\fl-studio-setup.cmd`. If Windows asks for permission,
    click **Yes**.
-2. Shortest way: in Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a size.
+2. Shortest way: in Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a **Domino Live** size.
    It makes an FL project for your song and connects. A larger one leaves room for more tracks later. Then go on with step 4.
 
    Or in FL, click **File → New from template → Domino** and take one of these:
@@ -56,7 +56,8 @@ says what is still missing. In FL you can add to the names (`A01 Bass`).
 - **Red:** not in sync. The first line in its menu says why.
 
 **Track names:** name a track in Domino (`Bass`), and its FL channel and pattern are called
-`A01 Bass`. Always keep the `A01` in FL: live sync finds them by it.
+`A01 Bass`. Live sync finds them by the `A01`. If you pick an instrument in FL, the channel is called
+`A01 FLEX`, for example.
 
 Until you connect, nothing of live sync runs in Domino. Domino can also be inside FL: in the mixer, click
 **Domino Live** on the track of the same name. It then connects by itself. If it asks, press

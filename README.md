@@ -37,7 +37,8 @@ ports `1` to `16` and `SysEx` (scroll down to see them all).
 
 1. Close FL Studio and double-click `setup\fl-studio-setup.cmd`. It sets up everything in FL,
    including live sync. If Windows asks for permission, click **Yes**.
-2. In FL, click **File → New from template → Domino → Domino A1-A16**.
+2. In FL, click **File → New from template → Domino → Domino A1-A16**. If FL is closed, you can also click
+   **Domino+ → FL Studio → Launch Domino template → Domino Link A1-A16** in Domino.
 
    ![File, New from template, Domino](images/fl-template.png)
 
@@ -69,7 +70,7 @@ Only FL Studio is tested.
 
 What you write in Domino appears in FL Studio by itself. The FL Studio setup above installs it.
 
-1. In Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a size. It opens a
+1. In Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a **Domino Live** size. It opens a
    new FL project for your song.
 2. Is FL already open? In FL, click **File → New from template → Domino → Domino Live A1-A16**. In
    Domino, click **Domino+ → FL Studio → Connect Domino Live**.
