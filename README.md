@@ -1,3 +1,8 @@
+> **Archived branch.** This is `Domino Smooth.dll`, an add-on that stops the screen from lagging while Domino's window is
+> dragged ([issue 3](https://github.com/HatsuneMiku-39/domino-plus/issues/3)). It works, but it is not part of Domino+.
+> The branch is kept in case it is needed later. New work happens on
+> [`development`](https://github.com/HatsuneMiku-39/domino-plus/tree/development).
+
 # Domino+
 
 Write music in **Domino** and play it with the instruments of your music program.
