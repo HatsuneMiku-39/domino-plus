@@ -1028,7 +1028,7 @@ class PortRouter:
         soon = 0 <= now - self.sysex_at < 0.05               # no FL functions then, if possible
         if soon and kind == 0x90 and event.data2 > 0 and self.stay and self.instead is not None \
                 and all(n is not None and n & 4 for n in self.due):          # the catcher is selected already
-            self.latest[c] = now
+            self.note(c, event.data1, now, False)
             return
         if soon and self.inputs and (kind == 0xB0 and event.data1 not in PASS_CC and event.data1 not in DROP_CC
                                      or kind in (0xD0, 0xE0)):
@@ -1048,10 +1048,7 @@ class PortRouter:
                 self.sure.pop(c, None)
                 for i in self.inputs:
                     self.quiet.pop((c, i), None)
-            self.latest[c] = now
-            self.alone.add(c)
-            self.starts.append((now, c, clean))
-            self.held[c, event.data1] = [now, set(), False, clean, set()]
+            self.note(c, event.data1, now, clean)
             return
         if kind in (0x80, 0x90):
             self.held.pop((c, event.data1), None)
@@ -1070,6 +1067,12 @@ class PortRouter:
             self.send(chosen, kind, event.data1, event.data2)
             return
         self.control(c, kind, event.data1, event.data2)
+
+    def note(self, c, key, now, clean):
+        self.latest[c] = now
+        self.alone.add(c)
+        self.starts.append((now, c, clean))
+        self.held[c, key] = [now, set(), False, clean, set()]
 
     def control(self, c, kind, data1, data2):
         self.last.setdefault(c, {})[kind, data1 if kind == 0xB0 else 0] = (kind, data1, data2)
