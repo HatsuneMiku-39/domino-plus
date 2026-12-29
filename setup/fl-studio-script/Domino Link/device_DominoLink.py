@@ -470,7 +470,8 @@ class PortRouter:
     FL plays notes that no channel is set to on the selected channel, even if that one is set to another MIDI channel.
     So the catcher, an empty channel, is selected instead while notes come in. Without a catcher, a selected channel
     that has a MIDI input is deselected: with nothing selected FL drops these notes. After Stop the user's channels are
-    selected again. What they click during playback stays selected, unless FL records."""
+    selected again. What they click during playback stays selected, unless FL records. While the user works in Domino,
+    the catcher stays selected all the time: then it already is when the first note comes."""
 
     START = 0.06                 # an instrument sounds this long after its note came in, at the latest (s)
     PAUSE = 0.004                # not looked at again sooner, for songs with a flood of notes
@@ -495,6 +496,7 @@ class PortRouter:
         self.theirs = False          # the user has selected something else during playback
         self.caught = (-1.0, False)  # when that was looked at last, and what catch() returned
         self.catching = USE_CATCHER
+        self.stay = False            # the user works in Domino
         self.began = -10.0           # when Domino's playback started last
         self.peeks = []              # (time, levels) seen by OnIdle, for the MIDI thread
         self.alone = set()           # hints: MIDI channels that played and may have no instrument
@@ -656,7 +658,7 @@ class PortRouter:
         locked = [i for i in chosen if anywhere(channels.getChannelMidiInPort, i) != -2]
         catcher = [i for i in range(len(self.known)) if self.is_catcher(i)][:1]
         away = [i for i in chosen if i not in catcher] if catcher else locked
-        if self.catching and away and not (self.theirs and not transport.isRecording()):
+        if self.catching and away and (self.stay or not self.theirs or transport.isRecording()):
             for i in away:
                 anywhere(channels.selectChannel, i, 0)
             for i in catcher:
@@ -678,6 +680,15 @@ class PortRouter:
         self.caught = (-1.0, False)
         if self.catching:
             self.catch(now)
+
+    def hold(self, on):
+        """The user works in Domino, or no longer: then on_idle selects their channels again."""
+        if on and not self.stay:
+            self.theirs = False
+            self.caught = (-1.0, False)
+            self.stay = True
+            self.catch(self.clock())
+        self.stay = on
 
     def set_catching(self, on):
         """The setting in Domino's menu."""
@@ -759,7 +770,7 @@ class PortRouter:
     # ---------------------------------------------------- FL's window --
     def on_idle(self):
         now = self.clock()
-        if self.instead is not None and not transport.isPlaying() \
+        if self.instead is not None and not self.stay and not transport.isPlaying() \
                 and now - max([self.began] + list(self.latest.values())) > 1.0:
             try:
                 self.back()
@@ -832,9 +843,11 @@ class PortRouter:
         if event.status == 0xF0:
             sysex = event.sysex or b''
             if len(sysex) >= 5 and sysex[1] == 0x7D and sysex[2] == 0x14:
-                event.handled = True     # from the Domino add-on: F0 7D 14 (1 = select the catcher, 2 = playback starts) F7
+                event.handled = True     # from the Domino add-on: F0 7D 14 n F7, n: 1 = select the catcher,
+                                         # 2 = playback starts, 4 = the user works in Domino
                 try:
-                    self.set_catching(sysex[3] & 1 == 1)
+                    self.set_catching(sysex[3] & 5 != 0)
+                    self.hold(sysex[3] & 4 != 0)
                     if sysex[3] & 2:
                         self.begin(now)
                 except Exception:

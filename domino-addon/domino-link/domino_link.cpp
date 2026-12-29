@@ -9,9 +9,11 @@
 //     Domino sends its MIDI Time Code to.
 //   * Recording offset: how far the FL script keeps FL ahead of Domino. It is sent to the script the same
 //     way (F0 7D 11 ms in 2 x 7 bit F7) when playback starts and when the setting changes.
-//   * Whether the FL script selects the catcher while Domino plays (F0 7D 14 n F7; n: 1 = on, 2 = playback starts). There
-//     are two settings, for playback started in Domino and in FL. In FL each of Domino's ports has its own copy of the
-//     script, so every port is told: when playback starts, when a setting changes, and before a note after a pause.
+//   * Whether the FL script selects the catcher while Domino plays (F0 7D 14 n F7; n: 1 = on, 2 = playback starts, 4 = the
+//     user works in Domino: selected all the time). The settings are for playback started in Domino, for playback started
+//     in FL, and for working in Domino. In FL each of Domino's ports has its own copy of the
+//     script, so every port is told: when playback starts, when a setting changes, when the user gets to
+//     Domino or leaves it, and before a note after a pause.
 //   * Settings for these on the page "Domino+" in Domino's Preferences (prefs_page.h), saved in
 //     DominoLink.ini next to Domino's own settings. The same page can make this Domino the one the Domino Window
 //     plugin opens.
@@ -50,6 +52,7 @@ struct Settings {
     int offset = 0;      // recording offset in ms: 0 for FL Studio 2026, about 50 for FL Studio 21
     int catcher = 1;     // the FL script selects the catcher when playback is started in Domino
     int catcherFl = 1;   // and when it is started in FL Studio
+    int catcherFront = 1;   // and all the time while the user works in Domino
     int size = 100;      // of Domino in %, for "Domino Size.dll"
     std::wstring fl;     // where FL64.exe is, while the Preferences are open (kept in the registry)
     bool plugin = false; // FL Studio's Domino Window plugin opens this Domino (kept in the registry)
@@ -86,6 +89,7 @@ static void LoadSettings() {
     g_set.offset = GetPrivateProfileIntA("Recording", "OffsetMs", 0, g_ini);
     g_set.catcher = GetPrivateProfileIntA("Catcher", "Select", 1, g_ini) ? 1 : 0;
     g_set.catcherFl = GetPrivateProfileIntA("Catcher", "SelectFromFL", 1, g_ini) ? 1 : 0;
+    g_set.catcherFront = GetPrivateProfileIntA("Catcher", "SelectInDomino", 1, g_ini) ? 1 : 0;
     if (g_set.offset < 0) g_set.offset = 0;
     if (g_set.offset > kMaxOffset) g_set.offset = kMaxOffset;
     if (g_set.amount < 0) g_set.amount = 0;
@@ -107,6 +111,7 @@ static void SaveSettings() {
     WritePrivateProfileStringA("Recording", "OffsetMs", v, g_ini);
     WritePrivateProfileStringA("Catcher", "Select", g_set.catcher ? "1" : "0", g_ini);
     WritePrivateProfileStringA("Catcher", "SelectFromFL", g_set.catcherFl ? "1" : "0", g_ini);
+    WritePrivateProfileStringA("Catcher", "SelectInDomino", g_set.catcherFront ? "1" : "0", g_ini);
     sprintf_s(v, "%d", g_set.size);
     WritePrivateProfileStringA("Look", "Size", g_set.size == 100 ? nullptr : v, g_ini);
 }
@@ -330,16 +335,39 @@ struct NotePort {
 static CRITICAL_SECTION g_portsLock;
 static std::vector<std::unique_ptr<NotePort>> g_ports;
 static bool g_running = false, g_startedByFl = false;   // Domino's playback, with g_portsLock
+static bool g_front = false;                             // the user works in Domino, with g_portsLock
 
 static void TellCatcher(NotePort& p, bool starts = false) {   // with g_portsLock
     if (!(p.head.dwFlags & MHDR_PREPARED) || (p.head.dwFlags & MHDR_INQUEUE)) return;
-    p.data[3] = (BYTE)((g_startedByFl ? g_set.catcherFl : g_set.catcher) | (starts ? 2 : 0));
+    p.data[3] = (BYTE)((g_startedByFl ? g_set.catcherFl : g_set.catcher) | (starts ? 2 : 0) |
+                       (g_front && g_set.catcherFront ? 4 : 0));
     midiOutLongMsg(p.out, &p.head, sizeof p.head);
 }
 
 static void TellCatcherAll() {   // the setting has changed
     EnterCriticalSection(&g_portsLock);
     for (auto& p : g_ports) TellCatcher(*p);
+    LeaveCriticalSection(&g_portsLock);
+}
+
+// On Domino's UI thread. In a plugin window Domino shares the keyboard focus with FL, so it may be on a window of FL's;
+// as a program of its own Domino has no focus while another one is active.
+static bool InDomino() {
+    HWND w = GetFocus();
+    DWORD process = 0;
+    if (!w) w = GetActiveWindow();
+    if (w) GetWindowThreadProcessId(w, &process);
+    return process == GetCurrentProcessId();
+}
+
+static void NoteFront() {
+    bool front = InDomino();
+    EnterCriticalSection(&g_portsLock);
+    if (front != g_front) {
+        g_front = front;
+        if (g_set.catcherFront)
+            for (auto& p : g_ports) TellCatcher(*p);
+    }
     LeaveCriticalSection(&g_portsLock);
 }
 
@@ -378,6 +406,7 @@ static void AddNotePort(HMIDIOUT h) {
     p->head.dwBufferLength = sizeof p->data;
     midiOutPrepareHeader(h, &p->head, sizeof p->head);
     EnterCriticalSection(&g_portsLock);
+    if (g_front && g_set.catcherFront) TellCatcher(*p);
     g_ports.push_back(std::move(p));
     LeaveCriticalSection(&g_portsLock);
 }
@@ -389,7 +418,13 @@ static void RemoveNotePort(HMIDIOUT h) {
         if (g_ports[i]->out == h) gone = std::move(g_ports[i]), g_ports.erase(g_ports.begin() + i);
     LeaveCriticalSection(&g_portsLock);
     if (!gone) return;
-    for (int i = 0; i < 100 && (gone->head.dwFlags & MHDR_INQUEUE); i++) Sleep(1);
+    auto wait = [&] { for (int i = 0; i < 100 && (gone->head.dwFlags & MHDR_INQUEUE); i++) Sleep(1); };
+    wait();
+    if (gone->data[3] & 4 && gone->head.dwFlags & MHDR_PREPARED) {   // Domino closes: FL gets its channel back
+        gone->data[3] &= 1;
+        midiOutLongMsg(h, &gone->head, sizeof gone->head);
+        wait();
+    }
     if (midiOutUnprepareHeader(h, &gone->head, sizeof gone->head) == MIDIERR_STILLPLAYING) gone.release();   // still in use
 }
 
@@ -431,6 +466,7 @@ static double TempoAtPlayhead(BYTE* self) {
 // change and every 2 seconds, which also tells it that Domino is there.
 static VOID CALLBACK NextTempoTimer(HWND, UINT, UINT_PTR, DWORD) {
     NotePlayback();
+    NoteFront();
     static LONG last = 0;
     static ULONGLONG sent = 0;
     BYTE* self = (BYTE*)*g_dom.self;
@@ -600,7 +636,7 @@ static void SetPluginDomino(bool on) {   // off: the plugin asks again
 static void NoteSettings();
 
 static linkmenu::Values LinkValues() { return {g_set.amount, g_set.unit, g_set.offset, g_set.sendTempo != 0, g_dom.ok, g_set.catcher != 0,
-                                                      g_set.catcherFl != 0}; }
+                                                      g_set.catcherFl != 0, g_set.catcherFront != 0}; }
 
 static void KeepSettings() {
     SaveSettings();
@@ -615,9 +651,11 @@ static void SetLinkValues(const linkmenu::Values& v) {
     g_set.unit = v.unit;
     g_set.offset = v.offset > kMaxOffset ? kMaxOffset : v.offset;
     g_set.sendTempo = v.tempo;
-    bool told = v.catcher == (g_set.catcher != 0) && v.catcherFl == (g_set.catcherFl != 0);
+    bool told = v.catcher == (g_set.catcher != 0) && v.catcherFl == (g_set.catcherFl != 0) &&
+                v.catcherFront == (g_set.catcherFront != 0);
     g_set.catcher = v.catcher;
     g_set.catcherFl = v.catcherFl;
+    g_set.catcherFront = v.catcherFront;
     KeepSettings();
     if (!told) TellCatcherAll();
 }
@@ -629,6 +667,7 @@ static void SetLinkValues(const linkmenu::Values& v) {
 static LRESULT CALLBACK AfterWndProcHook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         auto c = (CWPRETSTRUCT*)lp;
+        if (c->message == WM_SETFOCUS) NoteFront();   // before the click that brought the user here makes a note
         if (c->message == WM_INITDIALOG && !g_prefRoot && GetDlgItem(c->hwnd, ID_PAGES) && GetDlgItem(c->hwnd, ID_PAGE_PLACE))
             AddOurPage(c->hwnd);
     }

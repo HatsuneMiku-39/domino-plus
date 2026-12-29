@@ -48,9 +48,9 @@ With the script (optional): FL follows Domino.
  - FL takes Domino's tempo.
  - Pitch bend, mod wheel, volume and so on reach the instrument that plays the notes,
    whatever its name is.
- - Tracks without an instrument stay silent: while Domino plays, the channel "catcher" is selected
-   (or none, if there is no catcher). After Stop your channel is selected again.
-   To switch that off: Domino+ > FL Studio > "Select catcher when Domino records" and "when FL records".
+ - Tracks without an instrument stay silent: while Domino plays and while you work in it, the channel
+   "catcher" is selected (or none, if there is no catcher), then yours again.
+   To switch that off: Domino+ > FL Studio > "Select catcher ...".
 
 To add it: close FL Studio and double-click setup\fl-studio-setup.cmd. It copies the
 script and the templates into Documents\Image-Line\FL Studio, makes FL's MIDI

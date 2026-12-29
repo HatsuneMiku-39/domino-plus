@@ -598,6 +598,7 @@ static void FillLinkMenu() {
     linkmenu::AppendFlSettings(fl, LinkValues());
     AppendMenuW(fl, MF_STRING | (g_set.catcher ? MF_CHECKED : 0), linkmenu::ID_CATCHER, L"&Select catcher when Domino records");
     AppendMenuW(fl, MF_STRING | (g_set.catcherFl ? MF_CHECKED : 0), linkmenu::ID_CATCHER_FL, L"Select catcher when &FL records");
+    AppendMenuW(fl, MF_STRING | (g_set.catcherFront ? MF_CHECKED : 0), linkmenu::ID_CATCHER_FRONT, L"Select catcher &while in Domino");
     AppendMenuW(g_linkMenu, MF_POPUP | MF_STRING, (UINT_PTR)fl, L"&FL Studio");
     AppendMenuW(g_linkMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(g_linkMenu, MF_STRING | (IsPluginDomino() ? MF_CHECKED : 0), linkmenu::ID_THIS_DOMINO,
