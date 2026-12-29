@@ -1,4 +1,4 @@
-// Reads the notes of the "Domino A01".. patterns out of a saved FL Studio project (.flp). It only reads.
+// Reads the notes of the parts' patterns ("A01"..) out of a saved FL Studio project (.flp). It only reads.
 //
 // File: "FLhd", header with the ticks per beat, "FLdt", then events: a number (1 byte) and its data, which is
 // 1, 2 or 4 bytes for numbers up to 63, 127 and 191, and has its length in front from 192 on. Used here:

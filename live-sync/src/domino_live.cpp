@@ -5,15 +5,16 @@
 //   Domino add-on (live_import.h)  <--  only the changes  --  this plugin  <--  the project, when it is saved in FL
 //
 //   * Each Domino channel has an FL channel (named A01..P16, or on a mixer track with that name) and a pattern
-//     named "Domino A01".."Domino P16". Only these patterns are ever written. The template has them, with a
-//     clip each in the playlist: scripts and plugins can't place clips.
+//     named A01..P16 as well ("Domino A01" in older projects). Only these patterns are ever written. The template
+//     has them, with a clip each in the playlist: scripts and plugins can't place clips.
+//   * Domino's track names follow the code in both names: "A01 Bass".
 //   * When notes change, only the changed channels are written, each as a whole (one undo step each in FL).
 //   * FL starts, jumps, loops and stops together with Domino and plays these notes itself; Domino keeps them to
 //     itself then, so nothing sounds twice. (Play Track, Play Bar and Loop Bar are Domino's alone.)
 //   * Back from FL to Domino: FL has no way to read a piano roll, so the project file is read after each save (never
 //     written). A stamp in the plugin's own data tells which save the file is from. The notes are compared with what
 //     FL was given last, and the differences go to Domino. The same notes changed in both: the user is asked.
-//   * The pattern decides which part a note belongs to. FL draws on the channel that is selected, so when a "Domino .."
+//   * The pattern decides which part a note belongs to. FL draws on the channel that is selected, so when a part's
 //     pattern is opened in the piano roll, its channel is selected; notes that are still on the catcher or on another
 //     part's channel count as well, and are moved to the right channel once Domino has them.
 //   * A part that was changed in FL and not saved yet is not written. FL's undo history shows that there was a change,
@@ -56,6 +57,26 @@ static int PartOf(const char* name) {              // "A01", "B10 drums" -> 0..2
     if (port < 0 || port > 15 || name[1] < '0' || name[1] > '9' || name[2] < '0' || name[2] > '9' || (name[3] >= '0' && name[3] <= '9')) return -1;
     int channel = (name[1] - '0') * 10 + name[2] - '0';
     return channel >= 1 && channel <= 16 ? port * 16 + channel - 1 : -1;
+}
+static const char kOldPattern[] = "Domino ";       // patterns were called "Domino A01" first
+static int PatternPart(const std::string& name, bool& old) {
+    old = !name.compare(0, 7, kOldPattern);
+    return PartOf(name.c_str() + (old ? 7 : 0));
+}
+// Of several patterns for one part: the first one with the old name, else the first. Old projects keep theirs that way.
+struct Pick {
+    int pattern = 0;
+    bool old = false, alone = true;                // alone: it is still the one when it loses its old name
+    void Add(int number, bool isOld) {             // in the order of their numbers
+        if (!pattern) pattern = number, old = isOld;
+        else if (isOld && !old) pattern = number, old = true, alone = false;
+    }
+};
+static std::string PyText(const std::string& s) {  // as Python code
+    std::string hex;
+    char h[3];
+    for (unsigned char k : s) sprintf_s(h, "%02x", k), hex += h;
+    return "bytes.fromhex('" + hex + "').decode('utf-8', 'replace')";
 }
 static bool IsCatcher(const std::string& name) { return !_strnicmp(name.c_str(), "catcher", 7); }   // the template's silent channel
 static uint64_t Hash(const void* data, size_t n, uint64_t h = 14695981039346656037ull) {
@@ -138,7 +159,10 @@ struct Live : FlPlugin {
     HANDLE tracksMap = nullptr;
     LONG tracksVersion = 0;
     BYTE hasTrack[256] = {};                       // Domino has a track for it
-    std::string names[256], named[256];            // what the channels should be called after "A01", and what they were given
+    std::string names[256];                        // what channels and patterns should be called after "A01"
+    std::string named[256], namedPattern[256];     // and what they were given
+    std::string patternNames[256];                 // of the parts' patterns
+    bool patternFree[256] = {};                    // it can lose the "Domino " of older projects
     std::vector<std::pair<int, std::string>> stray[256];   // channels that have notes of this part, to be emptied: place, name
     bool elsewhere[256] = {};                      // it only has notes on channels that aren't Domino's
     int shownPattern = 0, picked = -1;             // the pattern in the piano roll, the channel that was selected for it
@@ -571,12 +595,15 @@ struct Live : FlPlugin {
                      "    say('c', i, channels.getChannelName(i, 1))\n"
                      "for i in range(1, patterns.patternMax() + 1):\n"
                      "    n = patterns.getPatternName(i)\n"
-                     "    if n.startswith('Domino '): say('P', i, n[7:])\n", out)) return false;
+                     "    c = n[7:].lstrip(' ') if n.startswith('Domino ') else n\n"
+                     "    if c[1:3].isdigit(): say('P', i, n)\n", out)) return false;
         Slot before[256];
         memcpy(before, slots, sizeof slots);
         for (Slot& s : slots) s = Slot();
         lastPart = -1;
         channelNames.clear();
+        Pick picks[256];
+        std::map<int, std::string> all;            // the patterns' names
         for (size_t a = 0; a < out.size();) {
             size_t b = out.find('\n', a);
             if (b == std::string::npos) b = out.size();
@@ -585,14 +612,21 @@ struct Live : FlPlugin {
             int number = 0, used = 0;
             if (row.size() < 3 || sscanf_s(row.c_str() + 1, "%d %n", &number, &used) != 1) continue;
             if (row[0] == 'c') channelNames.push_back(row.c_str() + 1 + used);
-            int p = PartOf(row.c_str() + 1 + used);
+            bool prefix = false;
+            int p = row[0] == 'P' ? PatternPart(row.substr(1 + used), prefix) : PartOf(row.c_str() + 1 + used);
             if (p < 0) continue;
             if (row[0] == 'P') {
-                if (!slots[p].pattern) slots[p].pattern = number;
+                picks[p].Add(number, prefix);
+                all[number] = row.substr(1 + used);
             } else {
                 if (slots[p].channel < 0) slots[p].channel = number;
                 lastPart = (std::max)(lastPart, p);
             }
+        }
+        for (int p = 0; p < 256; p++) {
+            slots[p].pattern = picks[p].pattern;
+            patternFree[p] = picks[p].alone;
+            patternNames[p] = picks[p].pattern ? all[picks[p].pattern] : "";
         }
         if (memcmp(before, slots, sizeof slots)) settled = false;
         return true;
@@ -612,6 +646,7 @@ struct Live : FlPlugin {
             ForgetFl();
             for (NotesPtr& b : base) b = nullptr;
             for (auto& i : named) i.clear();
+            for (auto& i : namedPattern) i.clear();
             for (auto& s : stray) s.clear();
         }
         if (!stamp) return;
@@ -720,13 +755,15 @@ struct Live : FlPlugin {
     }
     void ReadChanges(const flp::Project& project, const Save& save) {
         const flp::Pattern* patterns[256] = {};
+        Pick picks[256];
         for (auto& i : project.patterns) {
-            if (i.second.name.compare(0, 7, L"Domino ")) continue;
-            char n[8] = "";
-            for (int k = 0; k < 7 && 7 + k < (int)i.second.name.size(); k++) n[k] = (char)(i.second.name[7 + k] < 128 ? i.second.name[7 + k] : '?');
-            int p = PartOf(n);
-            if (p >= 0 && !patterns[p]) patterns[p] = &i.second;
+            std::string n;
+            for (wchar_t c : i.second.name.substr(0, 16)) n += (char)(c < 128 ? c : '?');
+            bool prefix = false;
+            int p = PatternPart(n, prefix);
+            if (p >= 0) picks[p].Add(i.first, prefix);
         }
+        for (int p = 0; p < 256; p++) if (picks[p].pattern) patterns[p] = &project.patterns.at(picks[p].pattern);
         std::map<int, int> ours;                   // the catcher and the parts' channels: number in the file -> place
         for (int i = 0; i < (int)channelNames.size(); i++) {
             bool own = IsCatcher(channelNames[i]);
@@ -888,10 +925,9 @@ struct Live : FlPlugin {
         if (!py::Run("import channels, patterns\nsay(patterns.patternNumber(), *[i for i in range(channels.channelCount(1)) if channels.isChannelSelected(i, 1)])", before)) return;
         for (Job& j : jobs) {
             const Slot& s = slots[j.part];
-            char code[300];
             // the project may have changed since the table was read: write only if the names are still right
-            sprintf_s(code, "import channels, patterns\nif patterns.getPatternName(%d)[:10] == 'Domino %s':\n    channels.selectOneChannel(%d, 1)\n    say(channels.selectedChannel(0, 0, 1))",
-                      s.pattern, PartName(j.part).c_str(), s.channel);
+            std::string code = "import channels, patterns\nif patterns.getPatternName(" + std::to_string(s.pattern) + ") == " + PyText(patternNames[j.part]) +
+                               ":\n    channels.selectOneChannel(" + std::to_string(s.channel) + ", 1)\n    say(channels.selectedChannel(0, 0, 1))";
             std::string now;
             if (!py::Run(code, now) || now.empty() || atoi(now.c_str()) != s.channel) {
                 nextTable = 0;
@@ -952,24 +988,20 @@ struct Live : FlPlugin {
             }
         }
     }
-    // Domino's track names, after "A01" in the names of FL's channels. A name changed in FL stays until Domino's changes.
+    // Domino's track names, after "A01" in the names of FL's channels and patterns. A name changed in FL stays until
+    // Domino's changes.
     void WriteNames() {
         if (!tracks || opened || !saves.empty()) return;   // a saved file is still being compared with the channels
         for (int p = 0; p < 256; p++) {
             int c = slots[p].channel;
+            if (c >= 0 && slots[p].pattern && !NamePattern(p)) return;
             if (names[p] == named[p] || c < 0 || c >= (int)channelNames.size()) continue;
             if (PartOf(channelNames[c].c_str()) != p) continue;   // found by its mixer track: it has a name of its own
             std::string name = PartName(p) + (names[p].empty() ? "" : " " + names[p]), out;
             if (name != channelNames[c]) {
-                auto text = [](const std::string& s) {
-                    std::string hex;
-                    char h[3];
-                    for (unsigned char k : s) sprintf_s(h, "%02x", k), hex += h;
-                    return "bytes.fromhex('" + hex + "').decode('utf-8', 'replace')";
-                };
                 std::string at = std::to_string(c);
-                if (!py::Run("import channels\nif " + at + " < channels.channelCount(1) and channels.getChannelName(" + at + ", 1) == " + text(channelNames[c]) +
-                             ":\n    channels.setChannelName(" + at + ", " + text(name) + ", 1)\n    say(1)", out) || out != "1") {
+                if (!py::Run("import channels\nif " + at + " < channels.channelCount(1) and channels.getChannelName(" + at + ", 1) == " + PyText(channelNames[c]) +
+                             ":\n    channels.setChannelName(" + at + ", " + PyText(name) + ", 1)\n    say(1)", out) || out != "1") {
                     nextTable = 0;                 // the channels changed since the table was read
                     return;
                 }
@@ -978,6 +1010,24 @@ struct Live : FlPlugin {
             }
             named[p] = names[p];
         }
+    }
+
+    bool NamePattern(int p) {
+        bool prefix = !patternNames[p].compare(0, 7, kOldPattern);
+        if ((names[p] == namedPattern[p] && !prefix) || (prefix && !patternFree[p])) return true;
+        std::string name = names[p] == namedPattern[p] ? patternNames[p].substr(7) : PartName(p) + (names[p].empty() ? "" : " " + names[p]), out;
+        if (name != patternNames[p]) {
+            std::string at = std::to_string(slots[p].pattern);
+            if (!py::Run("import patterns\nif patterns.getPatternName(" + at + ") == " + PyText(patternNames[p]) +
+                         ":\n    patterns.setPatternName(" + at + ", " + PyText(name) + ")\n    say(1)", out) || out != "1") {
+                nextTable = 0;
+                return false;
+            }
+            patternNames[p] = name;
+            undoKnown = false;
+        }
+        namedPattern[p] = names[p];
+        return true;
     }
 
     void Report() {
@@ -1014,20 +1064,20 @@ struct Live : FlPlugin {
         if (lastPart < 0)
             return Status(L"\u26A0 No Domino channels here. Use the Domino Live template, or name a channel A01.", true);
         if (!noPart.empty())
-            return Status(L"\u26A0 " + Wide((list(noPart) + "there is no pattern \"Domino " + PartName(noPart[0]) + "\" in this project. Add it and put it in the playlist.").c_str()), true);
+            return Status(L"\u26A0 " + Wide((list(noPart) + "there is no pattern \"" + PartName(noPart[0]) + "\" in this project. Add it and put it in the playlist.").c_str()), true);
         if (!missing.empty()) {
             std::string last = PartName(lastPart), text = list(missing);
             text += missing[0] > lastPart ? "this FL project only goes up to " + last + "." : "this FL project doesn't have " + std::string(missing.size() == 1 ? "it." : "them.");
-            text += " Add a channel \"" + PartName(missing[0]) + "\" and a pattern \"Domino " + PartName(missing[0]) + "\", and put the pattern in the playlist.";
+            text += " Add a channel and a pattern \"" + PartName(missing[0]) + "\", and put the pattern in the playlist.";
             return Status(L"\u26A0 " + Wide(text.c_str()), true);
         }
         bool port[16] = {};                        // an empty track counts as missing when FL has nothing for its port
         for (int p = 0; p < 256; p++) if (slots[p].channel >= 0) port[p / 16] = true;
         for (int p = 0; p < 256; p++)
             if (hasTrack[p] && !port[p / 16])
-                return Status(Wide(("\xE2\x9A\xA0 Domino has a track for " + PartName(p) + ", but FL has no channel for it. Add a channel \"" + PartName(p) + "\" and a pattern \"Domino " + PartName(p) + "\", and put the pattern in the playlist.").c_str()), true);
+                return Status(Wide(("\xE2\x9A\xA0 Domino has a track for " + PartName(p) + ", but FL has no channel for it. Add a channel and a pattern \"" + PartName(p) + "\", and put the pattern in the playlist.").c_str()), true);
         for (int p = 0; p < 256; p++)
-            if (elsewhere[p]) return Status(L"\u26A0 The notes in \"Domino " + Wide(PartName(p).c_str()) + L"\" are not on its channel.", true);
+            if (elsewhere[p]) return Status(L"\u26A0 The notes in the pattern " + Wide(PartName(p).c_str()) + L" are not on its channel.", true);
         if (recording) return Status(L"Recording: changes wait.", false, CONNECT_OK);
         for (int p = 0; p < 256; p++)
             if (dirty[p]) return noFile ? Status(L"\u26A0 Can't find the FL project file.", true) : Status(L"Save in FL to send " + Wide(PartName(p).c_str()) + L" to Domino.", false, CONNECT_WRONG);

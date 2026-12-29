@@ -3,7 +3,7 @@
 **Works with FL Studio only (for now).**
 
 What you write in Domino appears in FL Studio by itself: every Domino channel has its own
-pattern in FL ("Domino A01", "Domino A02", …), and all of them are already placed in the song.
+pattern in FL (`A01`, `A02`, …), and all of them are already placed in the song.
 You pick the instruments in FL and write in Domino. Nothing has to be recorded. Notes you change
 in FL go back to Domino when you save the project.
 
@@ -38,8 +38,8 @@ the FL project you last saved with this song, wherever it is, and connects. Or o
 and click **Connect Domino Live**.
 
 **In a project you already have:** in the mixer, add the effect **Domino Live** to any track, then click
-**Connect Domino Live** in Domino. For each Domino channel, name an FL channel `A01` (port A, channel 1),
-`A02`, … and a pattern `Domino A01`, `Domino A02`, …, and place the pattern in the playlist. The dot's menu
+**Connect Domino Live** in Domino. For each Domino channel, name an FL channel and a pattern
+`A01` (port A, channel 1), `A02`, …, and place the pattern in the playlist. The dot's menu
 says what is still missing. In FL you can add to the names (`A01 Bass`).
 
 **By hand,** if the setup can't do it: copy the folder `live-sync\dist\Domino Live` into FL Studio's
@@ -55,8 +55,8 @@ says what is still missing. In FL you can add to the names (`A01 Bass`).
 - **Green:** connected.
 - **Red:** not in sync. The first line in its menu says why.
 
-**Track names:** name a track in Domino (`Bass`), and its FL channel is called `A01 Bass`. Always keep the
-`A01` in FL: live sync finds the channel by it.
+**Track names:** name a track in Domino (`Bass`), and its FL channel and pattern are called
+`A01 Bass`. Always keep the `A01` in FL: live sync finds them by it.
 
 Until you connect, nothing of live sync runs in Domino. Domino can also be inside FL: in the mixer, click
 **Domino Live** on the track of the same name. It then connects by itself. If it asks, press
@@ -66,14 +66,14 @@ Until you connect, nothing of live sync runs in Domino. Domino can also be insid
 
 - **Playing:** press play in Domino or in FL, both run together. Jumping and looping in Domino
   work too. FL plays the notes; Domino keeps them to itself, so nothing sounds twice.
-- **Changing notes in FL:** edit a "Domino …" pattern in the piano roll and save the project
+- **Changing notes in FL:** edit a pattern like `A03` in the piano roll and save the project
   (Ctrl+S). The changes appear in Domino, and one undo there takes them back. Until you save,
-  Domino doesn't overwrite that channel. The pattern decides: open "Domino A03" and its channel is
+  Domino doesn't overwrite that channel. The pattern decides: open `A03` and its channel is
   selected for you. Notes in it that are on the catcher or another Domino channel count as A03 too
   and are moved there.
 - **⚠ A03 was changed in FL and in Domino:** the same notes were changed in both. Choose
   **Use Domino's** or **Use FL's** at the red dot.
-- **⚠ The notes in "Domino A03" are not on its channel:** they are on a channel of your own. Draw
+- **⚠ The notes in the pattern A03 are not on its channel:** they are on a channel of your own. Draw
   them on channel A03.
 - **⚠ Domino has no track for A05:** add a track with that channel in Domino.
 - **⚠ B03 has notes, but this FL project only goes up to A16:** Domino uses a channel the
@@ -89,8 +89,9 @@ Until you connect, nothing of live sync runs in Domino. Domino can also be insid
   FL gets that one.
 - **Another song:** a project remembers its Domino song. If Domino has a different one open,
   nothing is changed until you click **Use this song** at the red dot.
-- Keep the names of the channels, mixer tracks and "Domino …" patterns: they are how the
-  plugin finds them. Everything else in the project is yours; the plugin never touches it.
+- Keep the `A01` at the start of the names of channels, mixer tracks and patterns: it is how the
+  plugin finds them. Don't give patterns of your own such names. Everything else in the project is
+  yours; the plugin never touches it.
 
 ## Limits
 

@@ -8,7 +8,7 @@
 #   - an "end of song" clip at bar 500 on the last playlist track: without anything in the playlist FL's
 #     song position stays at 0, and the Domino Link script could neither read nor set it
 # With --live, for live sync, also:
-#   - a pattern "Domino <port>01".."Domino <port>16" per channel, each with its clip at the start of its own
+#   - a pattern "<port>01".."<port>16" per channel, each with its clip at the start of its own
 #     playlist track (the Domino Live plugin fills the patterns; nothing but a project file can place clips)
 #   - the Domino Live plugin in the first slot of the mixer track after the channels
 #   - Song mode, which FL otherwise only gets when the project is saved in it
@@ -58,7 +58,7 @@ if live:
     for i, (port, n, name) in slots.items():
         struct.pack_into('<IHHIH', clip, 0, 0, 20480, 20480 + END_PATTERN + i, bar, 500 - i)   # track i
         clips.append(bytes(clip))
-        pattern += [(65, END_PATTERN + i), (193, ('Domino %s\0' % name[:3]).encode('utf-16-le'))]
+        pattern += [(65, END_PATTERN + i), (193, (name[:3] + '\0').encode('utf-16-le'))]
 
 def utf16(t):
     return (t + '\0').encode('utf-16-le')
