@@ -73,10 +73,11 @@ picking another theme doesn't.
 
 ## Size
 
-100, 125, 150, 175 or 200 % for all of Domino, also inside FL Studio. Domino restarts for it and opens your
-song again. Only the title bar and Windows' own Open and Save windows keep their size.
+This is experimental and only works well at 200 %. You can also pick 125, 150 and 175 %, but there icons are blurry and
+thin lines can look uneven, because a dot can't be split.
 
-Text is drawn sharp at every size. Icons are a little soft at 125, 150 and 175 %.
+It makes all of Domino larger, also inside FL Studio. Domino restarts for it and opens your
+song again. Only the title bar and Windows' own Open and Save windows keep their size.
 
 ## Your MIDI keyboard
 

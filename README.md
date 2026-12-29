@@ -71,7 +71,7 @@ Start Domino, then your music program.
 
   ![Domino+ in dark mode](images/dark.png)
 
-- **Everything is too small:** change **Size** in **Domino+ → Settings**, up to 200 %.
+- **Everything is too small:** set **Size** to 200 % in **Domino+ → Settings** (experimental).
 - **Play your MIDI keyboard in Domino:** pick it under **MIDI Controller**. **None** gives it back.
 - **First note cut off:** raise **Domino+ → Pre-roll**.
 - **Which instrument plays this track?** With FL Studio, the menu bar shows it, next to the
@@ -88,4 +88,12 @@ More in the [details](docs/details.md). How it works inside is in the [technical
 - **loopMIDI or FL Studio isn't found:** in **Domino+ → Settings**, click **Set up** and choose
   `loopMIDI.exe`, or choose `FL64.exe` at **Program**.
 - **No Domino+ menu:** `version.dll` and the folder `addons` must be next to `Domino.exe`.
-- **Something else:** [open an issue](https://github.com/HatsuneMiku-39/domino-plus/issues).
+- **Something else:** look at the known issues below, or [open an issue](https://github.com/HatsuneMiku-39/domino-plus/issues).
+
+## Known issues
+
+- **Size is experimental.** It only works well at 200 %. At 125, 150 and 175 %, icons are blurry and
+  thin lines can look uneven.
+- **Live sync is still new.** Use a copy of your song.
+- **Playing from the middle of a long note:** the note stays silent. Domino only sends a note at its start.
+- **Tempo changes in a song:** FL Studio follows them, but doesn't record them.

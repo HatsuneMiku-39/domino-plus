@@ -37,7 +37,8 @@ for VST plugins, then add "Domino Window". It opens the Domino from this folder.
 Your MIDI keyboard: pick it in Domino's MIDI Controller menu. "None" frees it.
 
 Dark mode and your own colors: Domino+ > Settings > Theme.
-Larger text and buttons, up to 200 %: Domino+ > Settings > Size.
+Larger text and buttons: Domino+ > Settings > Size. This is experimental and only
+works well at 200 %.
 
 
 With FL Studio (21 or newer)
