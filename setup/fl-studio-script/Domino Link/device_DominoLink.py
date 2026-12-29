@@ -13,6 +13,7 @@
 #   * without Domino, FL plays as if this script weren't there
 #   * on Domino's instrument ports, controllers and pitch bend reach the FL instrument that plays the notes
 #     of the same MIDI input (its port and MIDI channel), whatever it is called
+#   * notes that no instrument is set to stay away from the selected instrument, and FL's hint bar names them
 # Because FL really runs its transport, FL can record what Domino plays.
 #
 # How it works: Domino sends MIDI Time Code (MTC) while it plays
@@ -55,6 +56,7 @@ FOLLOW_FL_JUMPS = True     # moving FL's playhead while playing moves Domino too
 FL_JUMP_THRESHOLD_MS = 250 # FL's position jumping more than this = playhead moved in FL
 FOLLOW_TEMPO = True        # take over the tempo the Domino add-on reads from Domino's MIDI clock
 FORWARD_CONTROLLERS = True # instrument ports: controllers/pitch bend go to the matching FL instrument
+KEEP_APART = True          # notes that no instrument is set to don't play on the selected one if that has a MIDI input of its own
 MMC_DEVICE_ID = 0x7F       # 0x7F = all devices (Domino's default is 127)
 MMC_FPS = 30               # frame rate used for MMC locate messages (Domino ignores sub-frames)
 SHOW_HINTS = True          # status text in FL's hint bar
@@ -461,11 +463,18 @@ class PortRouter:
     controllers, and tells a script an instrument's port but not its MIDI channel. So this looks which instruments of
     the port start to sound with the notes of which MIDI channel. Until that is known, controllers wait. A name like
     "A01" helps before the first note, or when two instruments always play together.
-    An instrument's activity is 0 = silent, 0.5 = a note is held, and 1 for a moment when a note starts."""
+    An instrument's activity is 0 = silent, 0.5 = a note is held, and 1 for a moment when a note starts.
+
+    FL plays notes that no channel is set to on the selected channel, even if that one is set to another MIDI channel.
+    With nothing selected it doesn't. So such a channel is deselected for the moment in which FL gets a note, unless
+    the note is known to have an instrument. Once it is known to have none, it is held back without that."""
 
     START = 0.06                 # an instrument sounds this long after its note came in, at the latest (s)
     PAUSE = 0.004                # not looked at again sooner, for songs with a flood of notes
     MISSES = 3                   # an instrument that was found is only given up after this many notes without it
+    SOUNDS = (0.02, 0.06, 0.11)  # silent between the first two and again between the last two (s): not heard at all.
+                                 # Once isn't enough: a short drum is over soon, and a large audio buffer answers late
+    QUIET = 5                    # an instrument that was silent for this many held notes doesn't play them
 
     def __init__(self, port, clock):
         self.port = port
@@ -477,7 +486,14 @@ class PortRouter:
         self.named = {}              # MIDI channel 1..16 -> FL channel index, by name
         self.waiting = {}            # hints: MIDI channel -> since when its controllers reach nothing
         self.hint_at = 0.0
+        self.hint = ''               # shown last. FL clears it when it stops, so it is shown again then
         self.last = {}               # MIDI channel -> its last controllers, for an instrument that is found later
+        self.aside = []              # the channels that are deselected for a moment
+        self.aside_at = 0.0
+        self.left = []               # what stayed selected then
+        self.peeks = []              # (time, levels) seen by OnIdle, for the MIDI thread
+        self.alone = set()           # hints: MIDI channels that played and may have no instrument
+        self.shared = False          # they are heard on a selected channel without a MIDI input
         self.forget()
 
     def forget(self):
@@ -492,6 +508,10 @@ class PortRouter:
         self.played = {}             # MIDI channel -> how many notes were looked at
         self.levels = {}
         self.looked = 0.0
+        self.sure = {}               # MIDI channel -> notes of it alone that started an instrument
+        self.quiet = {}              # (MIDI channel, FL channel) -> held notes during which it was silent
+        self.checked = {}            # MIDI channel -> when a note of it was last let through to see who plays it
+        self.slow = False            # instruments answer too late to tell
 
     # ------------------------------------------------- FL's channels --
     def rebuild(self):
@@ -540,19 +560,36 @@ class PortRouter:
     # -------------------------------------- which one plays what --
     def look(self, now):
         """Before each MIDI message of this port."""
-        if not self.inputs or now - self.looked < self.PAUSE:
+        peeks, self.peeks = self.peeks, []
+        if not self.inputs:
             return
+        for when, seen in peeks:
+            if when - self.looked >= self.PAUSE and len(seen) == len(self.inputs):
+                self.sample(when, seen)
+        if now - self.looked >= self.PAUSE:
+            self.sample(now, [anywhere(channels.getActivityLevel, i) for i in self.inputs])
+
+    def sample(self, now, seen):
         since = self.looked - self.START
         self.starts = [s for s in self.starts if s[0] > since]
         levels = {}
-        for i in self.inputs:
-            level = levels[i] = anywhere(channels.getActivityLevel, i)
+        for i, level in zip(self.inputs, seen):
+            levels[i] = level
             if level <= 0:
                 continue
             old = self.levels.get(i, 0.0)
             if old == 0 or level > 0.9 > old:            # it has just started a note
                 first = max(since, now - self.START) if level > 0.9 else since
-                by = frozenset(c for when, c in self.starts if when > first)
+                by = frozenset(c for when, c, clean in self.starts if when > first)
+                if by and any(clean for when, c, clean in self.starts if when > first):
+                    if len(by) == 1:
+                        c = min(by)
+                        self.sure[c] = self.sure.get(c, 0) + 1
+                    if not any(i in self.found.get(c, ()) for c in by) or len(by) == 1:
+                        for c in by:
+                            self.quiet.pop((c, i), None)
+                elif not by and now - max(list(self.latest.values()) or [0.0]) < 0.3:
+                    self.slow = True
                 if by:
                     self.clues[i] = self.clues.get(i, [])[-30:] + [by]
                     if len(by) == 1:
@@ -564,6 +601,8 @@ class PortRouter:
         self.looked = now
         for (c, key), note in list(self.held.items()):
             age = now - note[0]
+            if note[3] and self.SOUNDS[0] <= age <= self.SOUNDS[2]:
+                self.silent(c, note, levels, age > self.SOUNDS[1])
             if age < self.START:
                 continue
             for i in self.inputs:
@@ -577,6 +616,59 @@ class PortRouter:
                     if levels.get(i, 0) > 0:
                         self.misses.pop((c, i), None)
         self.leftover()
+
+    def silent(self, c, note, levels, again):
+        """A note of c is held long enough to be heard, and only instruments that are set to it could play it."""
+        if not again:
+            note[4].update(i for i in self.inputs if levels[i] <= 0)
+        for i in self.inputs:
+            if levels[i] > 0:
+                note[4].discard(i)
+            elif again and i in note[4]:
+                note[4].discard(i)
+                self.quiet[c, i] = self.quiet.get((c, i), 0) + 1
+                if self.sure.get(c) and self.quiet[c, i] >= 2 and i in self.found.get(c, ()):
+                    self.sure.pop(c)             # its MIDI input was changed
+                    self.not_it.add((c, i))
+                    self.found[c] = tuple(k for k in self.found[c] if k != i)
+                    self.clues.pop(i, None)
+
+    def nobody(self, c, notes):
+        return not self.slow and not self.sure.get(c) and all(self.quiet.get((c, i), 0) >= notes for i in self.inputs)
+
+    def gate(self, c, now):
+        """A note comes in. Returns whether FL may have it, and whether only instruments that are set to it can play it."""
+        chosen = self.left if self.aside else [i for i in range(len(self.known)) if anywhere(channels.isChannelSelected, i)]
+        locked = self.aside or [i for i in chosen if anywhere(channels.getChannelMidiInPort, i) != -2]
+        loose = [i for i in chosen if i not in locked]
+        self.shared = any(not self.known[i][0].lower().startswith('catcher') for i in loose)
+        if not locked:
+            return True, True
+        if now - self.latest.get(c, -10.0) > 1.0:            # inputs may have been changed meanwhile
+            self.sure.pop(c, None)
+            for i in self.inputs:
+                self.quiet.pop((c, i), None)
+        if self.sure.get(c, 0) >= 2 and not self.slow:
+            self.back()
+            return True, False
+        elif not loose and self.nobody(c, self.QUIET) and now - self.checked.get(c, -10.0) < 1.0:
+            self.back()
+            return False, False
+        self.checked[c] = now
+        if not self.aside:
+            self.left = loose
+            self.aside = locked
+            for i in locked:
+                anywhere(channels.selectChannel, i, 0)
+        self.aside_at = now
+        return True, True
+
+    def back(self):
+        """Selects the channels again, unless the user has selected something else meanwhile."""
+        aside, self.aside = self.aside, []
+        if aside and [i for i in range(len(self.known)) if anywhere(channels.isChannelSelected, i)] == self.left:
+            for i in aside:
+                anywhere(channels.selectChannel, i, 1)
 
     def missed(self, c, i):
         """A note of c is held and i, which can hold notes that long, is silent."""
@@ -635,16 +727,39 @@ class PortRouter:
     # ---------------------------------------------------- FL's window --
     def on_idle(self):
         now = self.clock()
+        if self.aside and now - self.aside_at > 0.005:       # FL has the note by now
+            self.back()
         if now - self.built > 2.0:
             self.rebuild()
-        if SHOW_HINTS and now > self.hint_at:
+        inputs = self.inputs
+        if inputs and self.held and len(self.peeks) < 50:
+            try:
+                self.peeks.append((now, [anywhere(channels.getActivityLevel, i) for i in inputs]))
+            except Exception:
+                pass                                         # a channel was just removed
+        if SHOW_HINTS:
             self.tell(now)
 
     def tell(self, now):
         """What reaches nothing, in FL's hint bar. FL shows every note there, so only once the notes have stopped."""
         if now - max(list(self.latest.values()) or [0.0]) < 0.5:
+            self.hint = ''
             return
+        if now < self.hint_at:
+            try:
+                if self.hint and not ui.getHintMsg():
+                    ui.setHintMsg(self.hint)
+            except Exception:
+                pass
+            return
+        self.hint = ''
         none, unclear = [], []
+        alone = [c for c in sorted(self.alone) if self.nobody(c, 2)]
+        self.alone.clear()
+        if len(alone) > 1 or not self.shared:                # one part alone on a channel for everything is fine
+            none = ['%s%02d (MIDI input port %d, channel %d)' % (chr(64 + self.port), c, self.port, c) for c in alone]
+            for c in alone:
+                self.waiting.pop(c, None)
         for c, since in sorted(self.waiting.items()):
             played = self.played.get(c, 0)
             if self.targets(c) or now - since < 3.0 or played < 4:
@@ -658,14 +773,15 @@ class PortRouter:
                 continue
             self.waiting.pop(c, None)
         if none:
-            text = 'no instrument for ' + ', '.join(none)
+            text = 'no instrument for ' + ', '.join(sorted(none)[:4]) + (' and %d more' % (len(none) - 4) if len(none) > 4 else '')
         elif unclear:
             text = "can't tell which instrument plays %s. Put that in front of its name" % ', '.join(unclear)
         else:
             return
         self.hint_at = now + 5.0
+        self.hint = 'Domino Link: ' + text
         try:
-            ui.setHintMsg('Domino Link: ' + text)
+            ui.setHintMsg(self.hint)
         except Exception:
             pass
 
@@ -677,10 +793,22 @@ class PortRouter:
             self.refresh()
         self.look(now)
         if kind == 0x90 and event.data2 > 0:     # notes: FL's channel locks route them
-            self.starts.append((now, c))
+            passes, clean = True, False
+            if KEEP_APART:
+                try:
+                    passes, clean = self.gate(c, now)
+                except Exception:
+                    self.built = -10.0   # a channel is gone
             self.latest[c] = now
-            self.held[c, event.data1] = [now, set(), False]
+            self.alone.add(c)
+            if not passes:
+                event.handled = True
+                return
+            self.starts.append((now, c, clean))
+            self.held[c, event.data1] = [now, set(), False, clean, set()]
             return
+        if self.aside:
+            self.back()
         if kind in (0x80, 0x90):
             self.held.pop((c, event.data1), None)
             return
@@ -776,6 +904,8 @@ def OnInit():
 
 def OnDeInit():
     global _link, _router
+    if _router is not None:
+        _router.back()
     _link = None
     _router = None
 

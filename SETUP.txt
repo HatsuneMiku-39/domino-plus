@@ -47,7 +47,8 @@ With the script (optional): FL follows Domino.
  - Play, Stop and jumps in one program also happen in the other.
  - FL takes Domino's tempo.
  - Pitch bend, mod wheel, volume and so on reach the instrument that plays the notes,
-   whatever its name is. If one is missing, FL's hint bar says so after Stop.
+   whatever its name is.
+ - Tracks without an instrument stay silent. FL's hint bar names them after Stop.
 
 To add it: close FL Studio and double-click setup\fl-studio-setup.cmd. It copies the
 script and the templates into Documents\Image-Line\FL Studio, makes FL's MIDI

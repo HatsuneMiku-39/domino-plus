@@ -47,7 +47,8 @@ ports `1` to `16` and `SysEx` (scroll down to see them all).
    ![The channels in FL Studio](images/fl-channels.png)
 
 In your own project, right-click a channel, click **Receive notes from** and pick the port and MIDI
-channel. Its name doesn't matter.
+channel. Its name doesn't matter. Domino tracks without an instrument stay silent, and FL's hint bar at
+the top left names them after Stop.
 
 FL Studio 21 only: in Domino, click **Domino+ → FL Studio → Recording offset → 50 ms**.
 
@@ -103,8 +104,9 @@ start it first.
 ## Problems
 
 - **No sound:** is loopMIDI running? Then click **File → Preferences → Domino+ → Check**.
-- **No modulation or pitch bend in FL:** press Stop. The hint bar at the top left of FL says if an
-  instrument is missing, or if two always play together and one needs `A01` in front of its name.
+- **All tracks play on one instrument in FL:** set its **Receive notes from** to one MIDI channel.
+- **No modulation or pitch bend in FL:** press Stop. FL's hint bar says if an instrument is missing, or
+  if two always play together and one needs `A01` in front of its name.
 - **loopMIDI or FL Studio isn't found:** click **File → Preferences → Domino+**. For loopMIDI, click
   **Set up** and choose `loopMIDI.exe`. For FL, choose `FL64.exe` at **Program**.
 - **No Domino+ page:** `version.dll` and the folder `addons` must be next to `Domino.exe`.
