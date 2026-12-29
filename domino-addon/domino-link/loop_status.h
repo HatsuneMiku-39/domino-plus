@@ -1,6 +1,7 @@
 // Does loopMIDI work? Domino can't tell: without the ports it is silent, and no function fails. This looks every two
-// seconds whether the ports are there, and shows it in two places:
-//   * the last line of our page in the Preferences: a green, grey or red dot and what to do
+// seconds whether the ports are there, and every 30 seconds whether they let something through (loopMIDI can mute a port,
+// also by itself when too much comes at once). It shows that in two places:
+//   * a line on our page in the Preferences, above the version: a green, grey or red dot and what to do
 //   * the menu bar: a red dot, only when something is wrong. A click on it opens the page.
 //
 // Ports that don't come from loopMIDI are left alone: with other ports set in Domino, or ports of the same names made by
@@ -11,8 +12,9 @@
 #pragma once
 
 namespace loopstatus {
-enum State { UNKNOWN, WORKS, NOT_USED, NOT_INSTALLED, NOT_RUNNING, NO_PORTS, RESTART };
+enum State { UNKNOWN, WORKS, NOT_USED, NOT_INSTALLED, NOT_RUNNING, NO_PORTS, RESTART, BLOCKED };
 static const COLORREF kGrey = RGB(140, 140, 140), kGreen = RGB(38, 178, 74), kRed = RGB(224, 52, 52);
+static wchar_t g_blocked[80] = L"";                    // "Port SysEx is blocked. ..."
 static const struct { COLORREF color; const wchar_t *bar, *page; } kStates[] = {   // by State; bar "" = no entry
     {kGrey, L"", L"Looking for loopMIDI..."},
     {kGreen, L"", L"loopMIDI is running."},
@@ -20,9 +22,40 @@ static const struct { COLORREF color; const wchar_t *bar, *page; } kStates[] = {
     {kRed, L"loopMIDI is missing", L"loopMIDI wasn't found. Click Download, then Set up."},
     {kRed, L"loopMIDI isn't running", L"loopMIDI isn't running. Start it, then restart Domino."},
     {kRed, L"loopMIDI ports are missing", L"loopMIDI's ports are missing. Click Set up."},
-    {kRed, L"Restart Domino for loopMIDI", L"loopMIDI was started after Domino. Restart Domino."}};
+    {kRed, L"Restart Domino for loopMIDI", L"loopMIDI was started after Domino. Restart Domino."},
+    {kRed, L"loopMIDI port is blocked", g_blocked}};
 static volatile LONG g_state = UNKNOWN, g_opened = 0;
-static void Opened() { g_opened = 1; }                 // Domino has opened a port
+struct Output { HMIDIOUT h; std::string name; };
+struct Input { HMIDIIN h; std::string name; };
+static std::vector<Output> g_outputs;                  // the ports Domino plays into, with g_portsLock
+static std::vector<Input> g_inputs;                    // and those it listens to
+
+static void Opened(HMIDIOUT h, UINT device) {          // Domino has opened a port
+    MIDIOUTCAPSA caps;
+    g_opened = 1;
+    if (midiOutGetDevCapsA(device, &caps, sizeof caps) != MMSYSERR_NOERROR) return;
+    EnterCriticalSection(&g_portsLock);
+    g_outputs.push_back({h, caps.szPname});
+    LeaveCriticalSection(&g_portsLock);
+}
+static void Closed(HMIDIOUT h) {
+    EnterCriticalSection(&g_portsLock);
+    for (size_t i = g_outputs.size(); i-- > 0;)
+        if (g_outputs[i].h == h) g_outputs.erase(g_outputs.begin() + i);
+    LeaveCriticalSection(&g_portsLock);
+}
+
+static void Listens(HMIDIIN h, const std::string& name) {
+    EnterCriticalSection(&g_portsLock);
+    g_inputs.push_back({h, name});
+    LeaveCriticalSection(&g_portsLock);
+}
+static void ListensNoMore(HMIDIIN h) {
+    EnterCriticalSection(&g_portsLock);
+    for (size_t i = g_inputs.size(); i-- > 0;)
+        if (g_inputs[i].h == h) g_inputs.erase(g_inputs.begin() + i);
+    LeaveCriticalSection(&g_portsLock);
+}
 
 // ------------------------------------------------------------------------------------------ looking --
 static bool In(const loop::Names& all, const std::string& name) { return std::find(all.begin(), all.end(), name) != all.end(); }
@@ -68,15 +101,99 @@ static State Look() {
     return loop::IsRunning() ? NO_PORTS : loop::FindExe().empty() ? NOT_INSTALLED : NOT_RUNNING;
 }
 
+// ---------------------------------------------------------------------------------- blocked ports --
+// Active sensing (FE) goes into each port that Domino has open and has to come out again. It means nothing to FL Studio.
+// Never while Domino plays. A port counts as blocked when nothing came out in two rounds.
+static const UINT kPing = WM_APP + 0x3D6;
+#ifdef DOMINO_LINK_TEST_LOOP
+static const DWORD kEvery = 3000;
+#else
+static const DWORD kEvery = 30000;
+#endif
+static HANDLE g_echo = nullptr, g_pinged = nullptr;
+static HMIDIIN volatile g_listen = nullptr;            // Domino's own input, if the answer comes to its window
+
+static void CALLBACK Echo(HMIDIIN, UINT msg, DWORD_PTR, DWORD_PTR data, DWORD_PTR) {
+    if (msg == MIM_DATA && (data & 0xFF) == 0xFE) SetEvent(g_echo);
+}
+static void Message(const MSG* m) {                    // Domino's message loop has got one
+    if (m->message == kPing && m->hwnd == g_main) SetEvent(g_pinged);
+    if (m->message == MM_MIM_DATA && (m->lParam & 0xFF) == 0xFE && g_listen && (HMIDIIN)m->wParam == g_listen) SetEvent(g_echo);
+}
+static bool Playing() {
+    BYTE* self = g_dom.self ? (BYTE*)*g_dom.self : nullptr;
+    return !self || self[g_dom.offPlaying];
+}
+
+enum Answer { COMES, NOTHING, NOT_KNOWN };
+static Answer Ask(const std::string& name, bool log) {
+    int device = loop::Find(name, true);
+    HMIDIIN in = nullptr;
+    if (device < 0) return NOT_KNOWN;
+    ResetEvent(g_echo);
+    ResetEvent(g_pinged);
+    MMRESULT r = midiInOpen(&in, device, (DWORD_PTR)Echo, 0, CALLBACK_FUNCTION);
+    if (r != MMSYSERR_NOERROR && r != MMSYSERR_ALLOCATED) return NOT_KNOWN;
+    if (!in) {                                         // Domino listens there itself (SysEx)
+        EnterCriticalSection(&g_portsLock);
+        for (auto& i : g_inputs)
+            if (i.name == name) g_listen = i.h;
+        LeaveCriticalSection(&g_portsLock);
+        if (!g_listen) return NOT_KNOWN;
+    }
+    if (in) midiInStart(in);
+    bool sent = false;
+    EnterCriticalSection(&g_portsLock);                // Domino can't close it meanwhile
+    for (auto& o : g_outputs)
+        if (o.name == name && !sent && !Playing()) sent = g_realShortMsg(o.h, 0xFE) == MMSYSERR_NOERROR;
+    LeaveCriticalSection(&g_portsLock);
+    bool back = sent && WaitForSingleObject(g_echo, 300) == WAIT_OBJECT_0;
+    if (sent && !back && !in)                          // a menu or window can keep Domino from its messages
+        sent = PostMessageA(g_main, kPing, 0, 0) && WaitForSingleObject(g_pinged, 500) == WAIT_OBJECT_0;
+    g_listen = nullptr;
+    if (in) midiInReset(in), midiInClose(in);
+    if (sent && !back && log) Log("loopMIDI: nothing comes out of %s (%s input)", name.c_str(), in ? "own" : "Domino's");
+    return back ? COMES : sent ? NOTHING : NOT_KNOWN;
+}
+
+static bool SomeBlocked() {                            // asks when it is time to, else what it was
+    static loop::Names blocked, silent;                // silent: in the last round
+    static ULONGLONG next = 0;
+#ifndef DOMINO_LINK_TEST                               // there nothing goes into the real ports
+    if (GetTickCount64() < next || Playing()) return !blocked.empty();
+    loop::Names names, present = loop::Present();
+    EnterCriticalSection(&g_portsLock);
+    for (auto& o : g_outputs)
+        if (In(present, o.name) && !In(names, o.name)) names.push_back(o.name);
+    LeaveCriticalSection(&g_portsLock);
+    loop::Names now, quiet;
+    for (auto& n : names) {
+        Answer a = Ask(n, !In(blocked, n));
+        if (a == NOTHING) quiet.push_back(n);
+        if (a == NOTHING ? In(silent, n) || In(blocked, n) : a == NOT_KNOWN && In(blocked, n)) now.push_back(n);
+    }
+    if (now != blocked) Log("loopMIDI: blocked: %s", now.empty() ? "none" : loop::Join(now).c_str());
+    blocked = now;
+    silent = quiet;
+    if (blocked.size() == 1) swprintf_s(g_blocked, L"Port %hs is blocked. Restart loopMIDI, then Domino.", blocked[0].c_str());
+    else if (!blocked.empty()) swprintf_s(g_blocked, L"%d ports are blocked. Restart loopMIDI, then Domino.", (int)blocked.size());
+    next = GetTickCount64() + (names.empty() || !silent.empty() || !blocked.empty() ? 1000 : kEvery);
+#endif
+    return !blocked.empty();
+}
+
 static DWORD WINAPI Watch(LPVOID) {                    // not on Domino's own thread, so nothing ever waits for it
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     for (;; Sleep(2000)) {
         State s = Look();
+        if (s == WORKS && SomeBlocked()) s = BLOCKED;
         if (s != g_state) Log("loopMIDI: state %d", (int)s), g_state = s;
     }
 }
 
 static void Start() {
+    g_echo = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_pinged = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (HANDLE t = CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr)) CloseHandle(t);
 }
 

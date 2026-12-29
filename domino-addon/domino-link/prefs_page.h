@@ -176,11 +176,12 @@ static void FillPage() {
     SetWindowTextA(AddControl(L"BUTTON", L"", BS_GROUPBOX, 0, 146, 257, 27, ID_LOOP_TITLE), loop::kTitle);
     const wchar_t* loopButtons[] = {L"Down&load", L"Set &up", L"Chec&k", L"U&ndo setup"};
     for (int i = 0; i < 4; i++) AddControl(L"BUTTON", loopButtons[i], BS_PUSHBUTTON | WS_TABSTOP, 8 + 61 * i, 155, 58, 14, ID_LOOP_GET + i);
-    AddControl(L"STATIC", L"", 0, 2, 177, 96, 10, ID_VERSION);
+    loopstatus::AddLine(175);
+    AddControl(L"STATIC", L"", 0, 2, 188, 96, 10, ID_VERSION);
     ShowVersion();
     if (HasSize()) {
-        AddControl(L"STATIC", L"Si&ze:", SS_CENTERIMAGE, 102, 176, 20, 12);
-        HWND size = AddControl(L"COMBOBOX", L"", list, 124, 175, 58, 90, ID_SIZE);
+        AddControl(L"STATIC", L"Si&ze:", SS_CENTERIMAGE, 102, 187, 20, 12);
+        HWND size = AddControl(L"COMBOBOX", L"", list, 124, 186, 58, 90, ID_SIZE);
         for (int s : kSizes) {
             char t[16];
             sprintf_s(t, "%d %%", s);
@@ -189,8 +190,7 @@ static void FillPage() {
             if (s <= g_pending.size) SendMessageA(size, CB_SETCURSEL, i, 0);
         }
     }
-    if (ThemesWindow()) AddControl(L"BUTTON", L"&Theme...", BS_PUSHBUTTON | WS_TABSTOP, 191, 175, 58, 14, ID_THEME);
-    loopstatus::AddLine(190);
+    if (ThemesWindow()) AddControl(L"BUTTON", L"&Theme...", BS_PUSHBUTTON | WS_TABSTOP, 191, 186, 58, 14, ID_THEME);
     RefreshPage();
     SetTimer(g_page, 1, 1000, nullptr);
     g_keyboards = KeyboardChoices(&g_keyboard);

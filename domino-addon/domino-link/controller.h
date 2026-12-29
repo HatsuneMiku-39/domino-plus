@@ -326,6 +326,7 @@ static MMRESULT WINAPI HookMidiInOpen(LPHMIDIIN out, UINT dev, DWORD_PTR cb, DWO
         return MMSYSERR_NOERROR;
     }
     MMRESULT r = midiInOpen(out, dev, cb, inst, flags);
+    if (!r) loopstatus::Listens(*out, name);
     if (!r && !IsLinkPort(name)) g_open.push_back({*out, name});   // "SysEx" is for the sync, not a controller
     if (g_main) PostMessageA(g_main, kRefreshTitle, 0, 0);
     return r;
@@ -333,6 +334,7 @@ static MMRESULT WINAPI HookMidiInOpen(LPHMIDIIN out, UINT dev, DWORD_PTR cb, DWO
 
 static MMRESULT WINAPI HookMidiInClose(HMIDIIN h) {
     if (IsStandIn(h)) return MMSYSERR_NOERROR;
+    loopstatus::ListensNoMore(h);
     MMRESULT r = midiInClose(h);
     for (size_t i = 0; !r && i < g_open.size(); i++)
         if (g_open[i].h == h) g_open.erase(g_open.begin() + i--);

@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DOMINO_PLUS_VERSION "1.00"
+#define DOMINO_PLUS_VERSION "1.10"
 
 // ---------------------------------------------------------------------------------- logging --
 static void Log(const char* fmt, ...) {

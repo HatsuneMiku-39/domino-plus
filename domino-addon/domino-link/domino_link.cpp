@@ -380,7 +380,9 @@ static void NoteFront() {
 
 static void WatchMouse();   // in_domino.h
 namespace playing { static void Refresh(); static void Heard(const MIDIHDR* h); }   // instrument.h
-namespace loopstatus { static void Start(); static void Refresh(); static void Opened(); }          // loop_status.h
+namespace loopstatus { static void Start(); static void Refresh(); static void Opened(HMIDIOUT, UINT);
+                       static void Closed(HMIDIOUT); static void Message(const MSG*);
+                       static void Listens(HMIDIIN, const std::string&); static void ListensNoMore(HMIDIIN); }   // loop_status.h
 
 static void NotePlayback() {   // Domino sends a note or time code, or some time has passed: has playback started or stopped?
     BYTE* self = g_dom.self ? (BYTE*)*g_dom.self : nullptr;
@@ -442,7 +444,7 @@ static void RemoveNotePort(HMIDIOUT h) {
 static MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT out, UINT device, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
     MMRESULT r = g_realOpen(out, device, cb, inst, flags);
     MIDIOUTCAPSA caps;
-    if (r == MMSYSERR_NOERROR) loopstatus::Opened();
+    if (r == MMSYSERR_NOERROR && out) loopstatus::Opened(*out, device);
     if (r == MMSYSERR_NOERROR && out && midiOutGetDevCapsA(device, &caps, sizeof caps) == MMSYSERR_NOERROR &&
         strcmp(caps.szPname, g_syncPort) == 0)
         g_dominoSyncOut = *out;
@@ -526,6 +528,7 @@ static MMRESULT WINAPI HookMidiOutClose(HMIDIOUT h) {
     if (h == g_clockOut) g_clockOut = nullptr;
     if (h == g_dominoSyncOut) g_dominoSyncOut = nullptr;
     RemoveNotePort(h);
+    loopstatus::Closed(h);
     return g_realClose(h);
 }
 
@@ -845,6 +848,7 @@ static BOOL WINAPI HookGetMessageA(LPMSG m, HWND h, UINT a, UINT b) {
     UiStart();
     BOOL got = g_realGetMessageA(m, h, a, b);
     if (got > 0 && m->message == MM_MIM_LONGDATA) playing::Heard((MIDIHDR*)m->lParam);
+    if (got > 0) loopstatus::Message(m);
     if (got > 0 && g_uiReady && GetCurrentThreadId() == g_mainThread) NoteInput(m);
     return got;
 }
@@ -853,6 +857,7 @@ static BOOL WINAPI HookPeekMessageA(LPMSG m, HWND h, UINT a, UINT b, UINT r) {
     UiStart();
     BOOL got = g_realPeekMessageA(m, h, a, b, r);
     if (got && (r & PM_REMOVE) && m->message == MM_MIM_LONGDATA) playing::Heard((MIDIHDR*)m->lParam);
+    if (got && (r & PM_REMOVE)) loopstatus::Message(m);
     if (got && (r & PM_REMOVE) && g_uiReady && GetCurrentThreadId() == g_mainThread) NoteInput(m);
     return got;
 }
