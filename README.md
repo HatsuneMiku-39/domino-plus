@@ -53,9 +53,6 @@ The dot next to **Domino+** is green when both are connected. If it's red, click
 Notes you change in FL go back to Domino when you save.
 
 To have Domino inside FL, open **Domino Live** on the mixer track of the same name.
-
-![Domino inside Domino Live](images/domino-live.png)
-
 [More about live sync](live-sync/README.md)
 
 ### Other music programs
