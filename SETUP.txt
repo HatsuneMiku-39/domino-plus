@@ -13,12 +13,13 @@ Once:
    File > Import Preferences > setup\domino-settings\DominoLink.dmc.
 
 2. loopMIDI
-   In Domino: File > Preferences > Domino+ (the last page).
+   In Domino: Domino+ > Settings.
    Click Download and install loopMIDI, then click Set up. It adds the ports
-   1 to 16 and SysEx. Then start Domino again. Check tells you if all is well.
+   1 to 16 and SysEx.
    Right-click the loopMIDI icon next to the clock and tick Autostart loopMIDI.
    Without autostart, you have to start loopMIDI yourself every time, before Domino.
-   If something is wrong with it, Domino shows a red dot at the top.
+   Then start Domino again. The settings should now say "loopMIDI is running".
+   If something is wrong with it later, Domino shows a red dot at the top.
 
 3. Your music program
    Switch on the MIDI inputs 1, 2, ... (Domino's port A, B, ...) and make one
@@ -34,6 +35,9 @@ Domino as a plugin (optional): let your music program search the folder vst-plug
 for VST plugins, then add "Domino Window". It opens the Domino from this folder.
 
 Your MIDI keyboard: pick it in Domino's MIDI Controller menu. "None" frees it.
+
+Dark mode and your own colors: Domino+ > Settings > Theme.
+Larger text and buttons, up to 200 %: Domino+ > Settings > Size.
 
 
 With FL Studio (21 or newer)
@@ -56,11 +60,14 @@ With the script (optional): FL follows Domino.
    [Select catcher] next to it selects the catcher in FL.
    To hide both: Domino+ > FL Studio > "Show instrument and selected channel".
 
-To add it: close FL Studio and double-click setup\fl-studio-setup.cmd. It copies the
+To add it: close FL Studio and click Domino+ > Settings > Run setup in Domino (or
+double-click setup\fl-studio-setup.cmd). It copies the
 script and the templates into Documents\Image-Line\FL Studio, makes FL's MIDI
 settings and, for FL Studio 2026, installs live sync. If Windows asks for permission,
 click Yes: FL's program folder is protected.
-Then in FL: File > New from template > Domino > Domino A1-A16 (or A1-B16).
+Then in Domino: Domino+ > FL Studio > Launch Domino template > Domino Link A1-A16.
+Or in FL: File > New from template > Domino > Domino A1-A16.
+Drag an instrument onto channel A01. It plays Domino's port A, channel 1.
 
 Give your own MIDI keyboard a port number above 17 in FL's MIDI settings. Domino's
 MIDI Controller menu takes it from FL and gives it back.
@@ -75,10 +82,13 @@ Live sync (optional)
 Works with FL Studio 2026 only (for now). Your Domino notes appear in FL by themselves.
 
 1. Do the FL Studio setup above, with the script. It installs live sync too.
-2. In FL: File > New from template > Domino > Domino Live A1-A16 (or a larger one).
-3. In Domino: Domino+ > FL Studio > Connect Domino Live.
+2. In Domino: Domino+ > FL Studio > Launch Domino template > Domino Live A1-A16 (or a
+   larger one). It opens a new FL project and connects.
+   If FL is already open: File > New from template > Domino > Domino Live A1-A16 in FL,
+   then Domino+ > FL Studio > Connect Domino Live in Domino.
+3. The dot next to Domino+ is green when both are connected. If it is red, click it.
 
 Without Domino Live, Domino runs as always. More: live-sync\README.md
 
 
-With pictures: https://github.com/HatsuneMiku-39/domino-plus
+With pictures and more details: https://github.com/HatsuneMiku-39/domino-plus

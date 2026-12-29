@@ -15,30 +15,21 @@ Built on [Domino](https://takabosoft.com/domino) by **Takabo Soft** and the part
 
 1. Unpack the ZIP and open `domino\Domino.exe`.
 2. Domino asks to load the Domino+ settings: click **Yes**.
-3. Click **File → Preferences**.
-
-   ![File, Preferences](images/menu-preferences.png)
-
-4. Click **Domino+** at the end of the list. Under **loopMIDI**, click **Download** and install
-   it. Then click **Set up**.
+3. Click **Domino+ → Settings**. Under **loopMIDI**, click **Download** and install it. Then click
+   **Set up**.
 
    ![The Domino+ page](images/preferences.png)
 
-5. Right-click the loopMIDI icon next to the clock and tick **Autostart loopMIDI**.
+4. Right-click the loopMIDI icon next to the clock and tick **Autostart loopMIDI**.
    Without autostart, you have to start loopMIDI yourself every time, before Domino.
-6. Restart Domino.
-
-**Set up** should do all of loopMIDI for you. To check, open loopMIDI: the list should have the
-ports `1` to `16` and `SysEx` (scroll down to see them all).
-
-![loopMIDI with its ports](images/loopmidi.png)
+5. Restart Domino. The settings should now say **loopMIDI is running**.
 
 ### FL Studio
 
-1. Close FL Studio and double-click `setup\fl-studio-setup.cmd`. It sets up everything in FL,
-   including live sync. If Windows asks for permission, click **Yes**.
-2. In FL, click **File → New from template → Domino → Domino A1-A16**. If FL is closed, you can also click
-   **Domino+ → FL Studio → Launch Domino template → Domino Link A1-A16** in Domino.
+1. Close FL Studio. In Domino, click **Domino+ → Settings → Run setup**. If Windows asks for
+   permission, click **Yes**.
+2. Click **Domino+ → FL Studio → Launch Domino template → Domino Link A1-A16**. If FL is already
+   open, take the template there:
 
    ![File, New from template, Domino](images/fl-template.png)
 
@@ -48,16 +39,24 @@ ports `1` to `16` and `SysEx` (scroll down to see them all).
    ![The channels in FL Studio](images/fl-channels.png)
 
 In your own project, right-click a channel, click **Receive notes from** and pick the port and MIDI
-channel. Its name doesn't matter. Domino tracks without an instrument stay silent: while Domino
-plays and while you work in it, Domino Link selects the channel `catcher` (or none, if there is no
-catcher), then yours again. To switch that off: **Domino+ → FL Studio → Select catcher …**.
+channel. Its name doesn't matter.
 
-On the right of Domino's menu bar you see which instrument plays the selected track, and which channel is
-selected in FL. A new instrument shows up after its first notes. **[Select catcher]** next to it selects
-the catcher in FL. To hide both: **Domino+ → FL Studio → Show
-instrument and selected channel**.
+FL Studio 21 only: click **Domino+ → FL Studio → Recording offset → 50 ms**.
 
-FL Studio 21 only: in Domino, click **Domino+ → FL Studio → Recording offset → 50 ms**.
+### Live sync (optional, FL Studio 2026 only)
+
+Your Domino notes appear in FL's patterns by themselves. Click **Domino+ → FL Studio → Launch Domino
+template** and pick a **Domino Live** size. If FL is already open, take the template there and click
+**Domino+ → FL Studio → Connect Domino Live**.
+
+The dot next to **Domino+** is green when both are connected. If it's red, click it to see why.
+Notes you change in FL go back to Domino when you save.
+
+To have Domino inside FL, open **Domino Live** on the mixer track of the same name.
+
+![Domino inside Domino Live](images/domino-live.png)
+
+[More about live sync](live-sync/README.md)
 
 ### Other music programs
 
@@ -66,58 +65,30 @@ FL Studio 21 only: in Domino, click **Domino+ → FL Studio → Recording offset
 
 Only FL Studio is tested.
 
-### Live sync (optional, FL Studio 2026 only)
-
-What you write in Domino appears in FL Studio by itself. The FL Studio setup above installs it.
-
-1. In Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a **Domino Live** size. It opens a
-   new FL project for your song.
-2. Is FL already open? In FL, click **File → New from template → Domino → Domino Live A1-A16**. In
-   Domino, click **Domino+ → FL Studio → Connect Domino Live**.
-
-Next time, click **Domino+ → FL Studio → Open "your project.flp"**, or open it in FL and click
-**Connect Domino Live** again.
-
-Right of **Domino+** you now see a dot: green is connected, red is not in sync, grey is waiting for
-FL. Click it to see why, to send everything again or to disconnect.
-
-You can also have Domino inside FL Studio: in the mixer, click the track **Domino Live**, then
-**Domino Live** on the right.
-
-![Domino inside Domino Live](images/domino-live.png)
-
-Notes you change in FL go back to Domino when you save. [More about live sync](live-sync/README.md)
-
-### Domino as a plugin (optional)
-
-1. In FL, click **Options → Manage plugins**, add the folder `vst-plugin` under
-   **Plugin search paths** and click **Find installed plugins**.
-2. Add **Domino Window** as an instrument.
-
 ## Using it
 
-Start Domino, then your music program. loopMIDI has to be running: with autostart it is, otherwise
-start it first.
+Start Domino, then your music program.
 
-- **Use your MIDI keyboard in Domino:** click **MIDI Controller** and pick it. **None** gives it
-  back.
+- **Dark mode:** click **Domino+ → Settings → Theme** and pick **Dark**, or click a color to make your
+  own theme.
 
-  ![The MIDI Controller menu](images/menu-midi-controller.png)
+  ![Domino+ in dark mode](images/dark.png)
 
+- **Everything is too small:** change **Size** in **Domino+ → Settings**, up to 200 %.
+- **Play your MIDI keyboard in Domino:** pick it under **MIDI Controller**. **None** gives it back.
 - **First note cut off:** raise **Domino+ → Pre-roll**.
+- **Which instrument plays this track?** With FL Studio, the menu bar shows it, next to the
+  channel that is selected in FL.
 
-  ![Domino+, Pre-roll](images/menu-pre-roll.png)
+More in the [details](docs/details.md). How it works inside is in the [technical notes](docs/technical.md).
 
 ## Problems
 
 - **No sound:** a red dot at the top of Domino says what is wrong with loopMIDI. No dot? Click
   **Domino+ → Settings → Check**.
-- **FL's files are outdated:** **Domino+ → FL Studio** shows it at the bottom. Close FL, then click
-  **Domino+ → Settings → Run setup**.
 - **All tracks play on one instrument in FL:** set its **Receive notes from** to one MIDI channel.
-- **No modulation or pitch bend in FL:** press Stop. FL's hint bar says if an instrument is missing, or
-  if two always play together and one needs `A01` in front of its name.
-- **loopMIDI or FL Studio isn't found:** click **Domino+ → Settings**. For loopMIDI, click
-  **Set up** and choose `loopMIDI.exe`. For FL, choose `FL64.exe` at **Program**.
-- **No Domino+ page:** `version.dll` and the folder `addons` must be next to `Domino.exe`.
+- **FL's files are outdated:** close FL and click **Domino+ → Settings → Run setup**.
+- **loopMIDI or FL Studio isn't found:** in **Domino+ → Settings**, click **Set up** and choose
+  `loopMIDI.exe`, or choose `FL64.exe` at **Program**.
+- **No Domino+ menu:** `version.dll` and the folder `addons` must be next to `Domino.exe`.
 - **Something else:** [open an issue](https://github.com/HatsuneMiku-39/domino-plus/issues).

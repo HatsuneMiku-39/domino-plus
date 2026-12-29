@@ -17,12 +17,10 @@ You need FL Studio 2026 (64-bit) and the [normal setup](../README.md#setup) with
 [FL's script](../README.md#fl-studio). Live sync uses them for the tempo,
 controllers and pitch bend.
 
-1. Close FL Studio and double-click `setup\fl-studio-setup.cmd`. If Windows asks for permission,
+1. Close FL Studio. In Domino, click **Domino+ → Settings → Run setup**. If Windows asks for permission,
    click **Yes**.
-2. Shortest way: in Domino, click **Domino+ → FL Studio → Launch Domino template** and pick a **Domino Live** size.
-   It makes an FL project for your song and connects. A larger one leaves room for more tracks later. Then go on with step 4.
-
-   Or in FL, click **File → New from template → Domino** and take one of these:
+2. Click **Domino+ → FL Studio → Launch Domino template** and pick a **Domino Live** size.
+   It makes an FL project for your song and connects. A larger one leaves room for more tracks later.
 
    | Template | Channels |
    | --- | --- |
@@ -30,8 +28,10 @@ controllers and pitch bend.
    | Domino Live A1-B16 | 32 |
    | Domino Live A1-D16 | 64 |
 
-3. In Domino, click **Domino+ → FL Studio → Connect Domino Live**.
-4. Put your instruments on the channels `A01`, `A02`, … and write in Domino.
+   If FL is already open, take the template there: **File → New from template → Domino**. Then click
+   **Domino+ → FL Studio → Connect Domino Live** in Domino.
+
+3. Put your instruments on the channels `A01`, `A02`, … and write in Domino.
 
 **Next time,** open your song in Domino and click **Domino+ → FL Studio → Open "your project.flp"**. It opens
 the FL project you last saved with this song, wherever it is, and connects. Or open the project in FL yourself
@@ -114,6 +114,6 @@ Until you connect, nothing of live sync runs in Domino. Domino can also be insid
 With the real FL Studio 2026 and Domino 1.45, notes compared in the saved FL project: random
 songs with up to 30,000 notes in 64 channels, edits, undo, mute, starting, stopping, jumping and
 looping from both sides, saving and reopening, and notes changed in FL, in Domino and in both.
-FL's edits were made by a script and with simulated mouse clicks, not by hand. The MIDI cables
-between them were simulated, and no instruments were loaded. If something goes wrong, please
+FL's edits were made by a script and with simulated mouse clicks, not by hand, and no instruments
+were loaded. If something goes wrong, please
 [open an issue](https://github.com/HatsuneMiku-39/domino-plus/issues).
