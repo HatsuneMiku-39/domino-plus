@@ -158,13 +158,14 @@ static void ShareNames(const dms::Song& song) {
     static wchar_t names[256][48];
     BYTE there[256] = {};
     memset(names, 0, sizeof names);
-    for (int turn = 0; turn < 3; turn++)            // of several tracks on one channel: with notes, without, a new song's "Setup"
+    for (int turn = 0; turn < 2; turn++)            // of several tracks on one channel: one with notes first
         for (const dms::Track& t : song.tracks) {
             if (t.conductor || t.port < 0 || t.port > 15 || t.channel < 0 || t.channel > 15) continue;
             there[t.port * 16 + t.channel] = 1;
             std::wstring name = TrackName(t);
             wchar_t(&to)[48] = names[t.port * 16 + t.channel];
-            if (!to[0] && turn == (t.notes ? 0 : name != L"Setup" ? 1 : 2)) wcscpy_s(to, name.c_str());
+            if (!_wcsicmp(name.c_str(), L"Setup")) continue;   // a new song has it on A01, beside the real A01: not an instrument's name
+            if (!to[0] && turn == (t.notes ? 0 : 1)) wcscpy_s(to, name.c_str());
         }
     if (g_tracks->version && !memcmp(names, g_tracks->names, sizeof names) && !memcmp(there, g_tracks->there, sizeof there)) return;
     InterlockedIncrement(&g_tracks->lock);
