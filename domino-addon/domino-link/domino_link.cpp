@@ -9,6 +9,9 @@
 //     Domino sends its MIDI Time Code to.
 //   * Recording offset: how far the FL script keeps FL ahead of Domino. It is sent to the script the same
 //     way (F0 7D 11 ms in 2 x 7 bit F7) when playback starts and when the setting changes.
+//   * Whether the FL script selects the catcher while Domino plays (F0 7D 14 n F7; n: 1 = on, 2 = playback starts). There
+//     are two settings, for playback started in Domino and in FL. In FL each of Domino's ports has its own copy of the
+//     script, so every port is told: when playback starts, when a setting changes, and before a note after a pause.
 //   * Settings for these on the page "Domino+" in Domino's Preferences (prefs_page.h), saved in
 //     DominoLink.ini next to Domino's own settings. The same page can make this Domino the one the Domino Window
 //     plugin opens.
@@ -28,6 +31,7 @@
 #include <commctrl.h>
 #include <shlobj.h>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 #include "tempo.h"
@@ -44,6 +48,8 @@ struct Settings {
     int unit = 1;        // 0 = 16th notes, 1 = beats (quarter notes)
     int sendTempo = 1;   // send the tempo to FL Studio
     int offset = 0;      // recording offset in ms: 0 for FL Studio 2026, about 50 for FL Studio 21
+    int catcher = 1;     // the FL script selects the catcher when playback is started in Domino
+    int catcherFl = 1;   // and when it is started in FL Studio
     int size = 100;      // of Domino in %, for "Domino Size.dll"
     std::wstring fl;     // where FL64.exe is, while the Preferences are open (kept in the registry)
     bool plugin = false; // FL Studio's Domino Window plugin opens this Domino (kept in the registry)
@@ -78,6 +84,8 @@ static void LoadSettings() {
     g_set.unit = GetPrivateProfileIntA("Preroll", "Unit", 1, g_ini);
     g_set.sendTempo = GetPrivateProfileIntA("Tempo", "Send", 1, g_ini);
     g_set.offset = GetPrivateProfileIntA("Recording", "OffsetMs", 0, g_ini);
+    g_set.catcher = GetPrivateProfileIntA("Catcher", "Select", 1, g_ini) ? 1 : 0;
+    g_set.catcherFl = GetPrivateProfileIntA("Catcher", "SelectFromFL", 1, g_ini) ? 1 : 0;
     if (g_set.offset < 0) g_set.offset = 0;
     if (g_set.offset > kMaxOffset) g_set.offset = kMaxOffset;
     if (g_set.amount < 0) g_set.amount = 0;
@@ -97,6 +105,8 @@ static void SaveSettings() {
     WritePrivateProfileStringA("Tempo", "Send", g_set.sendTempo ? "1" : "0", g_ini);
     sprintf_s(v, "%d", g_set.offset);
     WritePrivateProfileStringA("Recording", "OffsetMs", v, g_ini);
+    WritePrivateProfileStringA("Catcher", "Select", g_set.catcher ? "1" : "0", g_ini);
+    WritePrivateProfileStringA("Catcher", "SelectFromFL", g_set.catcherFl ? "1" : "0", g_ini);
     sprintf_s(v, "%d", g_set.size);
     WritePrivateProfileStringA("Look", "Size", g_set.size == 100 ? nullptr : v, g_ini);
 }
@@ -250,6 +260,7 @@ static VOID CALLBACK PrerollTimer(HWND, UINT, UINT_PTR id, DWORD) {
 }
 
 static void SendSongTempo(double bpm);
+static volatile ULONGLONG g_playPressed = 0;   // when Play was used in Domino. FL starts Domino in another way
 
 static void PlayStopHook(void* self) {
     BYTE* s = (BYTE*)self;
@@ -270,6 +281,7 @@ static void PlayStopHook(void* self) {
         }
         void* song = *(void**)(s + g_dom.offSong);
         if (g_dom.tempoAt && song) SendSongTempo(g_dom.tempoAt(song, *(int*)(s + g_dom.offPlayhead), 1));
+        g_playPressed = GetTickCount64();
     }
     g_dom.playStop(self);
 }
@@ -308,12 +320,87 @@ static MidiOutShortMsgFn g_realShortMsg = nullptr;
 static MidiOutCloseFn g_realClose = nullptr;
 static MidiOutOpenFn g_realOpen = nullptr;
 
+// The ports Domino sends notes to. Each has a message of its own that stays prepared, so no note waits for it.
+struct NotePort {
+    HMIDIOUT out;
+    ULONGLONG lastNote;
+    MIDIHDR head;
+    BYTE data[5];
+};
+static CRITICAL_SECTION g_portsLock;
+static std::vector<std::unique_ptr<NotePort>> g_ports;
+static bool g_running = false, g_startedByFl = false;   // Domino's playback, with g_portsLock
+
+static void TellCatcher(NotePort& p, bool starts = false) {   // with g_portsLock
+    if (!(p.head.dwFlags & MHDR_PREPARED) || (p.head.dwFlags & MHDR_INQUEUE)) return;
+    p.data[3] = (BYTE)((g_startedByFl ? g_set.catcherFl : g_set.catcher) | (starts ? 2 : 0));
+    midiOutLongMsg(p.out, &p.head, sizeof p.head);
+}
+
+static void TellCatcherAll() {   // the setting has changed
+    EnterCriticalSection(&g_portsLock);
+    for (auto& p : g_ports) TellCatcher(*p);
+    LeaveCriticalSection(&g_portsLock);
+}
+
+static void NotePlayback() {   // Domino sends a note or time code, or some time has passed: has playback started or stopped?
+    BYTE* self = g_dom.self ? (BYTE*)*g_dom.self : nullptr;
+    bool playing = self && self[g_dom.offPlaying];
+    EnterCriticalSection(&g_portsLock);
+    if (playing && !g_running) {
+        ULONGLONG now = GetTickCount64();
+        g_startedByFl = now - g_playPressed > 1000;
+        g_playPressed = 0;
+        for (auto& p : g_ports) TellCatcher(*p, true), p->lastNote = now;
+    } else if (!playing) {
+        g_startedByFl = false;
+    }
+    g_running = playing;
+    LeaveCriticalSection(&g_portsLock);
+}
+
+static void TellCatcherBeforeNote(HMIDIOUT h) {   // FL may have been started in the meantime
+    NotePlayback();
+    ULONGLONG now = GetTickCount64();
+    EnterCriticalSection(&g_portsLock);
+    for (auto& p : g_ports) {
+        if (p->out != h) continue;
+        if (now - p->lastNote > 2000) TellCatcher(*p);
+        p->lastNote = now;
+    }
+    LeaveCriticalSection(&g_portsLock);
+}
+
+static void AddNotePort(HMIDIOUT h) {
+    auto p = std::make_unique<NotePort>();
+    *p = {h, 0, {}, {0xF0, 0x7D, 0x14, 1, 0xF7}};
+    p->head.lpData = (LPSTR)p->data;
+    p->head.dwBufferLength = sizeof p->data;
+    midiOutPrepareHeader(h, &p->head, sizeof p->head);
+    EnterCriticalSection(&g_portsLock);
+    g_ports.push_back(std::move(p));
+    LeaveCriticalSection(&g_portsLock);
+}
+
+static void RemoveNotePort(HMIDIOUT h) {
+    std::unique_ptr<NotePort> gone;
+    EnterCriticalSection(&g_portsLock);
+    for (size_t i = g_ports.size(); i-- > 0;)
+        if (g_ports[i]->out == h) gone = std::move(g_ports[i]), g_ports.erase(g_ports.begin() + i);
+    LeaveCriticalSection(&g_portsLock);
+    if (!gone) return;
+    for (int i = 0; i < 100 && (gone->head.dwFlags & MHDR_INQUEUE); i++) Sleep(1);
+    if (midiOutUnprepareHeader(h, &gone->head, sizeof gone->head) == MIDIERR_STILLPLAYING) gone.release();   // still in use
+}
+
 static MMRESULT WINAPI HookMidiOutOpen(LPHMIDIOUT out, UINT device, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
     MMRESULT r = g_realOpen(out, device, cb, inst, flags);
     MIDIOUTCAPSA caps;
     if (r == MMSYSERR_NOERROR && out && midiOutGetDevCapsA(device, &caps, sizeof caps) == MMSYSERR_NOERROR &&
         strcmp(caps.szPname, g_syncPort) == 0)
         g_dominoSyncOut = *out;
+    else if (r == MMSYSERR_NOERROR && out)
+        AddNotePort(*out);
     return r;
 }
 
@@ -343,6 +430,7 @@ static double TempoAtPlayhead(BYTE* self) {
 // Play in FL starts FL before Domino, so the FL script has to know the tempo beforehand. It gets it on every
 // change and every 2 seconds, which also tells it that Domino is there.
 static VOID CALLBACK NextTempoTimer(HWND, UINT, UINT_PTR, DWORD) {
+    NotePlayback();
     static LONG last = 0;
     static ULONGLONG sent = 0;
     BYTE* self = (BYTE*)*g_dom.self;
@@ -359,7 +447,9 @@ static VOID CALLBACK NextTempoTimer(HWND, UINT, UINT_PTR, DWORD) {
 }
 
 static MMRESULT WINAPI HookMidiOutShortMsg(HMIDIOUT h, DWORD msg) {
+    if ((msg & 0xF0) == 0x90 && (msg >> 16 & 0x7F)) TellCatcherBeforeNote(h);
     if ((msg & 0xFF) == 0xF1) {   // time code: only sent during playback
+        NotePlayback();
         ULONGLONG now = GetTickCount64();
         if (now - g_lastTimeCode > 150) {   // just started; FL starts 8 of these later (67 ms)
             if (g_dom.self && *g_dom.self && now - g_songTempoAt > 1000)   // started by FL, not by PlayStopHook
@@ -385,6 +475,7 @@ static MMRESULT WINAPI HookMidiOutShortMsg(HMIDIOUT h, DWORD msg) {
 static MMRESULT WINAPI HookMidiOutClose(HMIDIOUT h) {
     if (h == g_clockOut) g_clockOut = nullptr;
     if (h == g_dominoSyncOut) g_dominoSyncOut = nullptr;
+    RemoveNotePort(h);
     return g_realClose(h);
 }
 
@@ -508,7 +599,8 @@ static void SetPluginDomino(bool on) {   // off: the plugin asks again
 // The same settings in the "Domino+" menu
 static void NoteSettings();
 
-static linkmenu::Values LinkValues() { return {g_set.amount, g_set.unit, g_set.offset, g_set.sendTempo != 0, g_dom.ok}; }
+static linkmenu::Values LinkValues() { return {g_set.amount, g_set.unit, g_set.offset, g_set.sendTempo != 0, g_dom.ok, g_set.catcher != 0,
+                                                      g_set.catcherFl != 0}; }
 
 static void KeepSettings() {
     SaveSettings();
@@ -523,7 +615,11 @@ static void SetLinkValues(const linkmenu::Values& v) {
     g_set.unit = v.unit;
     g_set.offset = v.offset > kMaxOffset ? kMaxOffset : v.offset;
     g_set.sendTempo = v.tempo;
+    bool told = v.catcher == (g_set.catcher != 0) && v.catcherFl == (g_set.catcherFl != 0);
+    g_set.catcher = v.catcher;
+    g_set.catcherFl = v.catcherFl;
     KeepSettings();
+    if (!told) TellCatcherAll();
 }
 
 #include "programs.h"
@@ -761,6 +857,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     QueryPerformanceFrequency(&f);
     g_qpcScale = 1.0 / (double)f.QuadPart;
     InitializeCriticalSection(&g_ticksLock);
+    InitializeCriticalSection(&g_portsLock);
     g_ticksEvent = CreateEventA(nullptr, FALSE, FALSE, nullptr);
     FindIniFiles();
     LoadSettings();

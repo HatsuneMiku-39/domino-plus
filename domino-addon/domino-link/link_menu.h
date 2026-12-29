@@ -16,12 +16,14 @@ static const wchar_t* const kMessage = L"DominoLinkSetSettings";      // to Domi
 static const int kPreferences = 32793;             // Domino's own command
 enum { ID_FIRST = 0x7E80, ID_PREROLL = ID_FIRST, ID_OFFSET = 0x7EA0, ID_TEMPO = 0x7EB0, ID_VALUES, ID_THIS_DOMINO,
        ID_CONNECT, ID_DISCONNECT, ID_LIVE_SEND, ID_LIVE_DOMINO, ID_LIVE_FL, ID_LAUNCH_FL,
-       ID_PROJECT, ID_TEMPLATE = ID_PROJECT + 3, ID_LAST = 0x7EBF };
+       ID_PROJECT, ID_TEMPLATE = ID_PROJECT + 3, ID_LAST = 0x7EBF,
+       ID_CATCHER = 0x7EA8, ID_CATCHER_FL };
 
 struct Values {
     int amount, unit;      // pre-roll; unit 0 = 16th notes, 1 = beats
     int offset;            // recording offset in ms
     bool tempo, preroll;   // send the tempo; pre-roll works in this Domino
+    bool catcher, catcherFl;   // the FL script selects the catcher when Domino starts, when FL starts
 };
 static const struct { int amount, unit; const wchar_t* text; } kPrerolls[] = {
     {0, 1, L"Off"}, {1, 1, L"1 beat"}, {2, 1, L"2 beats"}, {4, 1, L"4 beats"}, {8, 1, L"8 beats"}};
@@ -29,10 +31,12 @@ static const struct { int ms; const wchar_t* text; } kOffsets[] = {
     {0, L"0 ms"}, {50, L"50 ms (FL 21)"}};
 
 inline UINT_PTR Pack(const Values& v) {
-    return 1u << 30 | v.amount | v.unit << 7 | (UINT)v.tempo << 8 | (UINT)v.preroll << 9 | v.offset << 10;
+    return 1u << 30 | v.amount | v.unit << 7 | (UINT)v.tempo << 8 | (UINT)v.preroll << 9 | v.offset << 10 | (UINT)!v.catcher << 20 |
+           (UINT)!v.catcherFl << 21;
 }
 inline bool Unpack(UINT_PTR n, Values* v) {
-    *v = {(int)(n & 127), (int)(n >> 7 & 1), (int)(n >> 10 & 1023), (n >> 8 & 1) != 0, (n >> 9 & 1) != 0};
+    *v = {(int)(n & 127), (int)(n >> 7 & 1), (int)(n >> 10 & 1023), (n >> 8 & 1) != 0, (n >> 9 & 1) != 0, !(n >> 20 & 1),
+          !(n >> 21 & 1)};
     return (n >> 30 & 1) != 0;
 }
 
@@ -80,6 +84,10 @@ inline bool Change(UINT id, Values* v) {           // true: the command changed 
         v->offset = kOffsets[id - ID_OFFSET].ms;
     } else if (id == ID_TEMPO) {
         v->tempo = !v->tempo;
+    } else if (id == ID_CATCHER) {
+        v->catcher = !v->catcher;
+    } else if (id == ID_CATCHER_FL) {
+        v->catcherFl = !v->catcherFl;
     } else {
         return false;
     }

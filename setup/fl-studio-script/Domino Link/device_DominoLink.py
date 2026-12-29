@@ -57,7 +57,8 @@ FOLLOW_FL_JUMPS = True     # moving FL's playhead while playing moves Domino too
 FL_JUMP_THRESHOLD_MS = 250 # FL's position jumping more than this = playhead moved in FL
 FOLLOW_TEMPO = True        # take over the tempo the Domino add-on reads from Domino's MIDI clock
 FORWARD_CONTROLLERS = True # instrument ports: controllers/pitch bend go to the matching FL instrument
-USE_CATCHER = True         # while Domino plays, select the catcher, so that notes without an instrument play on no other one
+USE_CATCHER = True         # while Domino plays, select the catcher, so that notes without an instrument play on no other one.
+                           # Domino > Domino+ > FL Studio replaces this value
 MMC_DEVICE_ID = 0x7F       # 0x7F = all devices (Domino's default is 127)
 MMC_FPS = 30               # frame rate used for MMC locate messages (Domino ignores sub-frames)
 SHOW_HINTS = True          # status text in FL's hint bar
@@ -493,6 +494,8 @@ class PortRouter:
         self.instead = None          # what is selected meanwhile. None = nothing played since Stop
         self.theirs = False          # the user has selected something else during playback
         self.caught = (-1.0, False)  # when that was looked at last, and what catch() returned
+        self.catching = USE_CATCHER
+        self.began = -10.0           # when Domino's playback started last
         self.peeks = []              # (time, levels) seen by OnIdle, for the MIDI thread
         self.alone = set()           # hints: MIDI channels that played and may have no instrument
         self.shared = False          # they are heard on a selected channel without a MIDI input
@@ -653,7 +656,7 @@ class PortRouter:
         locked = [i for i in chosen if anywhere(channels.getChannelMidiInPort, i) != -2]
         catcher = [i for i in range(len(self.known)) if self.is_catcher(i)][:1]
         away = [i for i in chosen if i not in catcher] if catcher else locked
-        if away and not (self.theirs and not transport.isRecording()):
+        if self.catching and away and not (self.theirs and not transport.isRecording()):
             for i in away:
                 anywhere(channels.selectChannel, i, 0)
             for i in catcher:
@@ -665,6 +668,25 @@ class PortRouter:
         self.shared = any(i not in locked and not self.is_catcher(i) for i in chosen)
         self.caught = (now, not locked)
         return not locked
+
+    def begin(self, now):
+        """Domino starts to play, by itself or because FL has started. Its first note may come later."""
+        self.began = now
+        if self.chosen() != self.instead:
+            self.aside, self.instead = [], None
+        self.theirs = False
+        self.caught = (-1.0, False)
+        if self.catching:
+            self.catch(now)
+
+    def set_catching(self, on):
+        """The setting in Domino's menu."""
+        if on == self.catching:
+            return
+        self.catching = on
+        self.caught = (-1.0, False)
+        if not on:
+            self.back()
 
     def is_catcher(self, i):
         return self.known[i][0].lower().startswith('catcher') and self.known[i][1] == -2
@@ -738,7 +760,7 @@ class PortRouter:
     def on_idle(self):
         now = self.clock()
         if self.instead is not None and not transport.isPlaying() \
-                and now - max(list(self.latest.values()) or [0.0]) > 1.0:
+                and now - max([self.began] + list(self.latest.values())) > 1.0:
             try:
                 self.back()
             except Exception:
@@ -807,14 +829,24 @@ class PortRouter:
         now = self.clock()
         if self.fresh:
             self.refresh()
+        if event.status == 0xF0:
+            sysex = event.sysex or b''
+            if len(sysex) >= 5 and sysex[1] == 0x7D and sysex[2] == 0x14:
+                event.handled = True     # from the Domino add-on: F0 7D 14 (1 = select the catcher, 2 = playback starts) F7
+                try:
+                    self.set_catching(sysex[3] & 1 == 1)
+                    if sysex[3] & 2:
+                        self.begin(now)
+                except Exception:
+                    self.built = -10.0   # a channel is gone
+                return
         self.look(now)
         if kind == 0x90 and event.data2 > 0:     # notes: FL's channel locks route them
             clean = False
-            if USE_CATCHER:
-                try:
-                    clean = self.catch(now)
-                except Exception:
-                    self.built = -10.0   # a channel is gone
+            try:
+                clean = self.catch(now)
+            except Exception:
+                self.built = -10.0       # a channel is gone
             if now - self.latest.get(c, -10.0) > 1.0:        # inputs may have been changed meanwhile
                 self.sure.pop(c, None)
                 for i in self.inputs:
