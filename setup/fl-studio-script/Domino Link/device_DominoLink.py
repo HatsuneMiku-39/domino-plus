@@ -683,12 +683,11 @@ class PortRouter:
 
     def hold(self, on):
         """The user works in Domino, or no longer: then on_idle selects their channels again."""
-        if on and not self.stay:
+        self.stay = on
+        if on:                           # also if it stays: a click on some of FL's windows doesn't leave Domino
             self.theirs = False
             self.caught = (-1.0, False)
-            self.stay = True
             self.catch(self.clock())
-        self.stay = on
 
     def set_catching(self, on):
         """The setting in Domino's menu."""
@@ -770,6 +769,12 @@ class PortRouter:
     # ---------------------------------------------------- FL's window --
     def on_idle(self):
         now = self.clock()
+        if self.stay and self.aside:
+            try:
+                if self.chosen() != self.instead:            # clicked in FL: that channel comes back later
+                    self.aside, self.instead = [], None
+            except Exception:
+                self.built = -10.0
         if self.instead is not None and not self.stay and not transport.isPlaying() \
                 and now - max([self.began] + list(self.latest.values())) > 1.0:
             try:

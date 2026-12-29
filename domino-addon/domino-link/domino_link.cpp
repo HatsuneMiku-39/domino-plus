@@ -351,8 +351,12 @@ static void TellCatcherAll() {   // the setting has changed
 }
 
 // On Domino's UI thread. In a plugin window Domino shares the keyboard focus with FL, so it may be on a window of FL's;
-// as a program of its own Domino has no focus while another one is active.
+// as a program of its own Domino has no focus while another one is active. But a click on some of FL's windows leaves the
+// focus in Domino: so a click elsewhere counts as leaving too, until the next click or key in Domino.
+static bool g_clickedAway = false, g_mouseWasOut = false;
+
 static bool InDomino() {
+    if (g_clickedAway) return false;
     HWND w = GetFocus();
     DWORD process = 0;
     if (!w) w = GetActiveWindow();
@@ -370,6 +374,8 @@ static void NoteFront() {
     }
     LeaveCriticalSection(&g_portsLock);
 }
+
+static void WatchMouse();   // in_domino.h
 
 static void NotePlayback() {   // Domino sends a note or time code, or some time has passed: has playback started or stopped?
     BYTE* self = g_dom.self ? (BYTE*)*g_dom.self : nullptr;
@@ -466,7 +472,7 @@ static double TempoAtPlayhead(BYTE* self) {
 // change and every 2 seconds, which also tells it that Domino is there.
 static VOID CALLBACK NextTempoTimer(HWND, UINT, UINT_PTR, DWORD) {
     NotePlayback();
-    NoteFront();
+    WatchMouse();
     static LONG last = 0;
     static ULONGLONG sent = 0;
     BYTE* self = (BYTE*)*g_dom.self;
@@ -793,6 +799,7 @@ static bool g_restart = false;
 static void StartAgain();
 #include "controller.h"
 #include "restart.h"
+#include "in_domino.h"
 
 // ------------------------------------------------------------------------------ start-up --
 static DWORD g_mainThread = 0;
@@ -826,12 +833,16 @@ static void UiStart() {   // first time Domino's message loop runs, on its UI th
 
 static BOOL WINAPI HookGetMessageA(LPMSG m, HWND h, UINT a, UINT b) {
     UiStart();
-    return g_realGetMessageA(m, h, a, b);
+    BOOL got = g_realGetMessageA(m, h, a, b);
+    if (got > 0 && g_uiReady && GetCurrentThreadId() == g_mainThread) NoteInput(m);
+    return got;
 }
 
 static BOOL WINAPI HookPeekMessageA(LPMSG m, HWND h, UINT a, UINT b, UINT r) {
     UiStart();
-    return g_realPeekMessageA(m, h, a, b, r);
+    BOOL got = g_realPeekMessageA(m, h, a, b, r);
+    if (got && (r & PM_REMOVE) && g_uiReady && GetCurrentThreadId() == g_mainThread) NoteInput(m);
+    return got;
 }
 
 extern "C" __declspec(dllexport) const DominoLinkApi* DominoLinkGet() {   // on Domino's UI thread; null while Domino still starts
