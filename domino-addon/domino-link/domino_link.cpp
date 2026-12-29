@@ -379,7 +379,7 @@ static void NoteFront() {
 }
 
 static void WatchMouse();   // in_domino.h
-namespace playing { static void Refresh(); }   // instrument.h
+namespace playing { static void Refresh(); static void Heard(const MIDIHDR* h); }   // instrument.h
 
 static void NotePlayback() {   // Domino sends a note or time code, or some time has passed: has playback started or stopped?
     BYTE* self = g_dom.self ? (BYTE*)*g_dom.self : nullptr;
@@ -840,6 +840,7 @@ static void UiStart() {   // first time Domino's message loop runs, on its UI th
 static BOOL WINAPI HookGetMessageA(LPMSG m, HWND h, UINT a, UINT b) {
     UiStart();
     BOOL got = g_realGetMessageA(m, h, a, b);
+    if (got > 0 && m->message == MM_MIM_LONGDATA) playing::Heard((MIDIHDR*)m->lParam);
     if (got > 0 && g_uiReady && GetCurrentThreadId() == g_mainThread) NoteInput(m);
     return got;
 }
@@ -847,6 +848,7 @@ static BOOL WINAPI HookGetMessageA(LPMSG m, HWND h, UINT a, UINT b) {
 static BOOL WINAPI HookPeekMessageA(LPMSG m, HWND h, UINT a, UINT b, UINT r) {
     UiStart();
     BOOL got = g_realPeekMessageA(m, h, a, b, r);
+    if (got && (r & PM_REMOVE) && m->message == MM_MIM_LONGDATA) playing::Heard((MIDIHDR*)m->lParam);
     if (got && (r & PM_REMOVE) && g_uiReady && GetCurrentThreadId() == g_mainThread) NoteInput(m);
     return got;
 }

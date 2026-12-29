@@ -618,7 +618,8 @@ static bool OnLinkMenu(UINT id) {
     if (connect::OnMenu(id)) return true;
     if (startfl::OnMenu(id)) return true;
     linkmenu::Values v = LinkValues();
-    if (linkmenu::Change(id, &v)) SetLinkValues(v), playing::Refresh();
+    if (id == linkmenu::ID_CATCHER_NOW) playing::SelectCatcher();
+    else if (linkmenu::Change(id, &v)) SetLinkValues(v), playing::Refresh();
     else if (id == linkmenu::ID_THIS_DOMINO) SetPluginDomino(!IsPluginDomino());
     else if (id == linkmenu::ID_VALUES) g_ourPageNext = PostMessageA(g_main, WM_COMMAND, linkmenu::kPreferences, 0);
     return true;
@@ -667,6 +668,10 @@ static LRESULT CALLBACK MainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (IsWindowEnabled(w) && linkmenu::Unpack(wp, &v)) SetLinkValues(v);   // not while the Preferences are open
         return 0;
     }
+    if (msg == playing::kAnswer) {
+        playing::Refresh();
+        return 0;
+    }
     if (msg == kRefreshTitle) {
         RefreshTitle();
         return 0;
@@ -709,6 +714,6 @@ static void AddMenu() {   // from the message loop, once the main window is ther
     NoteSettings();
     RefreshTitle();
     connect::Start();
-    playing::g_menu = CreatePopupMenu();
+    playing::Start();
     DrawMenuBar(g_main);
 }

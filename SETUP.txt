@@ -52,7 +52,8 @@ With the script (optional): FL follows Domino.
    "catcher" is selected (or none, if there is no catcher), then yours again.
    To switch that off: Domino+ > FL Studio > "Select catcher ...".
    Domino's menu bar shows which instrument plays the selected track, and which channel is selected in FL.
-   To hide it: Domino+ > FL Studio > "Show instrument and selected channel".
+   [Select catcher] next to it selects the catcher in FL.
+   To hide both: Domino+ > FL Studio > "Show instrument and selected channel".
 
 To add it: close FL Studio and double-click setup\fl-studio-setup.cmd. It copies the
 script and the templates into Documents\Image-Line\FL Studio, makes FL's MIDI

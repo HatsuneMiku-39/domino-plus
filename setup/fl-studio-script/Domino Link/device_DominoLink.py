@@ -1,5 +1,6 @@
 # name=Domino Link
 # supportedDevices=SysEx,Domino Link
+# receiveFrom=Domino Link
 # Domino Link for FL Studio
 #
 # Makes FL Studio follow the Domino MIDI editor, the way Cubase does:
@@ -44,11 +45,6 @@ try:
     _clock = time.perf_counter
 except Exception:  # FL's embedded Python normally has time; fall back just in case
     _clock = None
-
-try:
-    import mmap
-except Exception:  # then Domino's menu bar doesn't show the instruments
-    mmap = None
 
 # ---------------------------------------------------------------- settings --
 STOP_TIMEOUT_MS = 200      # time code silent this long = Domino stopped
@@ -162,6 +158,13 @@ class Link:
         self.due_tempo = None
         self.due_offset = None
         self.due_pos = None
+        self.asked = None            # Domino's menu bar: (port, MIDI channel) of the selected track, 0 = the conductor
+        self.asked_at = -10.0
+        self.answer_now = False
+        self.due_catcher = False
+        self.players = {}            # port -> (when, for each MIDI channel the FL channels), from the other copies
+        self.answered = None
+        self.answered_at = -10.0
 
     # ---------------------------------------------------------- helpers --
     def hint(self, text):
@@ -331,8 +334,90 @@ class Link:
         self.remember(pos, now)
 
     # ----------------------------------------------------------- polling --
+    # ----------------------------------------------- Domino's menu bar --
+    def on_question(self, port, channel, what):
+        """F0 7D 17 port channel n F7 from the add-on every 2 seconds: the selected track. n: 1 = tell what plays it and which
+        channel is selected in FL, 2 = select the catcher."""
+        self.asked = (port, channel) if what & 1 else None
+        self.asked_at = self.clock()
+        self.answer_now = True
+        self.due_catcher = self.due_catcher or what & 2 != 0
+
+    def on_players(self, sysex):
+        """F0 7D 18 from the copy of this script on a note port (PortRouter.report)."""
+        playing, at = [], 4
+        while len(playing) < 16 and at < len(sysex) - 1:
+            n = sysex[at]
+            at += 1
+            if n in (0, 0x7F):
+                playing.append(None if n == 0 else ())
+                continue
+            playing.append(tuple(sysex[at + 2 * k] << 7 | sysex[at + 2 * k + 1] for k in range(n)))
+            at += 2 * n
+        if len(playing) == 16:
+            self.players[sysex[3]] = (self.clock(), playing)
+
+    def answer(self, now):
+        """F0 7D 15 port channel state copies, what plays the track, 0, the selected channel F7. State: 0 = not known yet,
+        1 = known, 2 = no instrument, 3 = the port's copy of this script isn't there."""
+        port, channel = self.asked
+        state, name = 0, ''
+        if port:
+            when, playing = self.players.get(port, (-100.0, ()))
+            if now - when > 10.0:
+                state = 3
+            else:
+                playing = playing[channel - 1]
+                state = 0 if playing is None else 1 if playing else 2
+                name = ' + '.join(anywhere(channels.getChannelName, i) for i in playing or ())
+        try:
+            i, more = channels.selectedChannel(1, 0, 1), channels.selectedChannel(1, 1, 1)
+        except TypeError:
+            i, more = channels.selectedChannel(), -1
+        selected = '' if i < 0 else anywhere(channels.getChannelName, i)
+        try:
+            copies = min(127, device.dispatchReceiverCount())
+        except Exception:
+            copies = 0
+        said = [port, channel, state, copies] + spell(name) + [0] + spell(selected)
+        if i >= 0 and more >= 0 and more != i:
+            said += [ord(k) for k in ' + others']
+        if self.answer_now or said != self.answered:
+            self.answered, self.answer_now = said, False
+            if device.isAssigned():
+                device.midiOutSysex(bytes([0xF0, 0x7D, 0x15] + said + [0xF7]))
+
+    def select_catcher(self):
+        try:
+            count = channels.channelCount(True)
+        except TypeError:
+            count = channels.channelCount()
+        catcher = None
+        for i in range(count):
+            if anywhere(channels.getChannelName, i).lower().startswith('catcher') and anywhere(channels.getChannelMidiInPort, i) == -2:
+                catcher = i
+                break
+        for i in range(count):
+            if i != catcher and anywhere(channels.isChannelSelected, i):
+                anywhere(channels.selectChannel, i, 0)
+        if catcher is not None:
+            anywhere(channels.selectChannel, catcher, 1)
+        device.dispatch(-1, 0xF4, bytes([0xF0, 0x7D, 0x19, 0xF7]))
+
+    def menu_bar(self, now):
+        if self.due_catcher:
+            self.due_catcher = False
+            self.select_catcher()
+        if self.asked and now - self.asked_at < 6.0 and (self.answer_now or not 0 <= now - self.answered_at < 0.15):
+            self.answered_at = now
+            self.answer(now)
+
     def on_idle(self):
         now = self.clock()
+        try:
+            self.menu_bar(now)
+        except Exception:
+            pass                                             # a channel was just removed
         if self.due_offset is not None:
             offset, self.due_offset = self.due_offset, None
             self.set_offset(offset)
@@ -507,8 +592,12 @@ class PortRouter:
         self.peeks = []              # (time, levels) seen by OnIdle, for the MIDI thread
         self.alone = set()           # hints: MIDI channels that played and may have no instrument
         self.shared = False          # they are heard on a selected channel without a MIDI input
-        self.names = None            # for Domino's menu bar
-        self.named_at = -10.0
+        self.told = None             # for Domino's menu bar: what the copy on the sync port was told last, and when
+        self.told_at = -10.0
+        self.looked_up = -10.0
+        self.due = []                # SysEx messages, only noted when they come in (see Link)
+        self.sysex_at = -10.0
+        self.later = []              # controllers that came right after one
         self.none = set()            # MIDI channels without an instrument
         self.forget()
 
@@ -694,6 +783,21 @@ class PortRouter:
         if self.catching:
             self.catch(now)
 
+    def settings(self):
+        """Does what the SysEx messages said. Not while they come in: FL could freeze (see Link)."""
+        while self.due:
+            n = self.due.pop(0)
+            try:
+                if n is None:                                # the user has selected the catcher: it stays
+                    self.aside, self.instead = [], None
+                    continue
+                self.set_catching(n & 5 != 0)
+                self.hold(n & 4 != 0)
+                if n & 2:
+                    self.begin(self.clock())
+            except Exception:
+                self.built = -10.0                           # a channel is gone
+
     def hold(self, on):
         """The user works in Domino, or no longer: then on_idle selects their channels again."""
         self.stay = on
@@ -782,6 +886,8 @@ class PortRouter:
     # ---------------------------------------------------- FL's window --
     def on_idle(self):
         now = self.clock()
+        self.settings()
+        self.catch_up()
         if self.stay and self.aside:
             try:
                 if self.chosen() != self.instead:            # clicked in FL: that channel comes back later
@@ -804,47 +910,54 @@ class PortRouter:
                 pass                                         # a channel was just removed
         if SHOW_HINTS:
             self.tell(now)
-        if self.names and not 0 <= now - self.named_at < 0.3:
-            self.named_at = now
+        if not 0 <= now - self.looked_up < 0.3:
+            self.looked_up = now
             try:
-                self.names.write([self.selection()] + self.instruments())
+                self.report(now)
             except Exception:
-                self.built = -10.0
+                pass
 
     # ------------------------------------------- for Domino's menu bar --
-    def selection(self):
-        """The channel that is selected in FL."""
-        try:
-            i, more = channels.selectedChannel(1, 0, 1), channels.selectedChannel(1, 1, 1)
-        except TypeError:
-            i, more = channels.selectedChannel(), -1
-        if i < 0:
-            return '-'
-        return '=' + anywhere(channels.getChannelName, i) + (' + others' if more >= 0 and more != i else '')
+    def report(self, now):
+        """F0 7D 18 port, then for MIDI channels 1..16: how many FL channels play it (0 = not known yet, 7F = none), and
+        which ones (2 x 7 bit). For the copy of this script on the sync port, which can reach Domino."""
+        data = [0xF0, 0x7D, 0x18, self.port]
+        for playing in self.instruments():
+            if not playing:
+                data.append(0 if playing is None else 0x7F)
+                continue
+            data.append(len(playing[:3]))
+            for i in playing[:3]:
+                data += [i >> 7 & 127, i & 127]
+        data = bytes(data + [0xF7])
+        if data != self.told or not 0 <= now - self.told_at < 3.0:
+            self.told, self.told_at = data, now
+            device.dispatch(-1, 0xF4, data)
 
     def instruments(self):
-        """What plays MIDI channels 1..16. Only looks: the MIDI thread may be changing it."""
+        """The FL channels that play MIDI channels 1..16, () = none, None = not known. Only looks: the MIDI thread may be
+        changing it."""
         fresh, old = self.fresh, self.known
         known, inputs, named = fresh or (old, self.inputs, self.named)
         same = not self.moved(known, old)
         alone = all(port == -2 or port > 0 for _, port in known)
-        names = []
+        playing = []
         for c in range(1, 17):
             found = self.found.get(c, ()) if same else ()
             if not found and c in named and not (same and (c, named[c]) in self.not_it):
                 found = (named[c],)
             if found:
                 self.none.discard(c)
-                names.append('=' + ' + '.join(known[i][0] for i in found))
-                continue
-            if not inputs and alone:                         # nothing is set to this port
-                names.append('-')
-                continue
-            if same and c in self.latest and self.nobody(c, 2):
-                self.none.add(c)
-            ruled_out = self.played.get(c, 0) >= 4 and all(i in self.lasts and (c, i) in self.not_it for i in inputs)
-            names.append('-' if same and (c in self.none or ruled_out) else '?')
-        return names
+            elif not inputs and alone:                       # nothing is set to this port
+                pass
+            else:
+                if same and c in self.latest and self.nobody(c, 2):
+                    self.none.add(c)
+                ruled_out = self.played.get(c, 0) >= 4 and all(i in self.lasts and (c, i) in self.not_it for i in inputs)
+                if not (same and (c in self.none or ruled_out)):
+                    found = None
+            playing.append(found)
+        return playing
 
     def tell(self, now):
         """What reaches nothing, in FL's hint bar. FL shows every note there, so only once the notes have stopped."""
@@ -903,15 +1016,27 @@ class PortRouter:
             sysex = event.sysex or b''
             if len(sysex) >= 5 and sysex[1] == 0x7D and sysex[2] == 0x14:
                 event.handled = True     # from the Domino add-on: F0 7D 14 n F7, n: 1 = select the catcher,
-                                         # 2 = playback starts, 4 = the user works in Domino
-                try:
-                    self.set_catching(sysex[3] & 5 != 0)
-                    self.hold(sysex[3] & 4 != 0)
-                    if sysex[3] & 2:
-                        self.begin(now)
-                except Exception:
-                    self.built = -10.0   # a channel is gone
+                self.due.append(sysex[3])                    # 2 = playback starts, 4 = the user works in Domino
+                self.sysex_at = now
                 return
+        if event.status == 0xF4:         # from another copy of this script
+            event.handled = True
+            sysex = event.sysex or b''
+            if len(sysex) >= 4 and sysex[1] == 0x7D and sysex[2] == 0x19:
+                self.due.append(None)
+            return
+        soon = 0 <= now - self.sysex_at < 0.05               # no FL functions then, if possible
+        if soon and kind == 0x90 and event.data2 > 0 and self.stay and self.instead is not None \
+                and all(n is not None and n & 4 for n in self.due):          # the catcher is selected already
+            self.latest[c] = now
+            return
+        if soon and self.inputs and (kind == 0xB0 and event.data1 not in PASS_CC and event.data1 not in DROP_CC
+                                     or kind in (0xD0, 0xE0)):
+            event.handled = True
+            self.later.append((c, kind, event.data1, event.data2))
+            return
+        self.settings()
+        self.catch_up()
         self.look(now)
         if kind == 0x90 and event.data2 > 0:     # notes: FL's channel locks route them
             clean = False
@@ -944,12 +1069,19 @@ class PortRouter:
         if chosen is not None:
             self.send(chosen, kind, event.data1, event.data2)
             return
-        self.last.setdefault(c, {})[kind, event.data1 if kind == 0xB0 else 0] = (kind, event.data1, event.data2)
+        self.control(c, kind, event.data1, event.data2)
+
+    def control(self, c, kind, data1, data2):
+        self.last.setdefault(c, {})[kind, data1 if kind == 0xB0 else 0] = (kind, data1, data2)
         to = self.targets(c)
         if not to:
-            self.waiting.setdefault(c, now)
+            self.waiting.setdefault(c, self.clock())
         for i in to:
-            self.send(i, kind, event.data1, event.data2)
+            self.send(i, kind, data1, data2)
+
+    def catch_up(self):
+        while self.later:
+            self.control(*self.later.pop(0))
 
     def send(self, idx, kind, data1, data2):
         try:
@@ -973,38 +1105,13 @@ class PortRouter:
             self.built = -10.0           # the channel is gone
 
 
-class Names:
-    """Which instrument plays each MIDI channel of this port and which channel is selected, for Domino's menu bar.
-
-    The Domino Link add-on (instrument.h) reads it from shared memory. 2048 bytes for each port: a lock (odd while this
-    writes), a beat (changes as long as FL is there), the selected channel, then the instruments of MIDI channels 1..16.
-    Names are 64 bytes: '=' and the name, '-' for none, '?' for not known yet."""
-
-    PART, TEXT = 2048, 64
-
-    def __init__(self, port, name='Local\\DominoLinkNames1'):
-        self.at = (port - 1) * self.PART
-        self.memory = mmap.mmap(-1, 16 * self.PART, tagname=name)
-
-    def number(self, at):
-        return int.from_bytes(self.memory[at:at + 4], 'little')
-
-    def put(self, at, n):
-        self.memory[at:at + 4] = (n & 0x7FFFFFFF).to_bytes(4, 'little')
-
-    def text(self, name):
-        return name.encode('utf-8', 'ignore')[:self.TEXT - 1].decode('utf-8', 'ignore').encode('utf-8').ljust(self.TEXT, b'\0')
-
-    def write(self, names):
-        lock = self.number(self.at) | 1
-        self.put(self.at, lock)
-        self.memory[self.at + 8:self.at + 8 + len(names) * self.TEXT] = b''.join(self.text(n) for n in names)
-        self.put(self.at + 4, self.number(self.at + 4) + 1 or 1)
-        self.put(self.at, lock + 1)
-
-    def close(self):
-        self.put(self.at + 4, 0)
-        self.memory.close()
+def spell(name, most=28):
+    """A name for a SysEx message: 7 bits a byte, other letters as 1 and three bytes."""
+    out = []
+    for letter in (name if len(name) <= most else name[:most - 1] + '\u2026'):
+        n = ord(letter)
+        out += [n] if 32 <= n < 127 else [1, n >> 14 & 127, n >> 7 & 127, n & 127]
+    return out
 
 
 def slot_of(name):
@@ -1042,10 +1149,6 @@ def OnInit():
         if FORWARD_CONTROLLERS:
             _router = PortRouter(port, _clock or _tick_clock)
             _router.rebuild()
-            try:
-                _router.names = Names(port)
-            except Exception:
-                pass
         return
     _link = Link(_clock or _tick_clock)
     _link.fl_playing = transport.isPlaying()
@@ -1066,8 +1169,6 @@ def OnDeInit():
             _router.back()
         except Exception:
             pass
-        if _router.names:
-            _router.names.close()
     _link = None
     _router = None
 
@@ -1087,6 +1188,11 @@ def OnMidiIn(event):
         event.handled = True
     elif status in (0xFA, 0xFB, 0xFC, 0xF2, 0xFE):
         event.handled = True                # Domino does not send these; ignore if others do
+    elif status == 0xF4:                    # from another copy of this script
+        sysex = event.sysex or b''
+        if len(sysex) >= 20 and sysex[1] == 0x7D and sysex[2] == 0x18:
+            _link.on_players(sysex)
+        event.handled = True
     elif status == 0xF0:
         sysex = event.sysex or b''
         if len(sysex) >= 7 and sysex[1] == 0x7D and sysex[2] in (0x10, 0x13):
@@ -1105,6 +1211,11 @@ def OnMidiIn(event):
             # live sync from the Domino add-on: F0 7D 12 (1 = the Domino Live plugin moves FL, 0 = not) F7
             _link.set_live(sysex[3] == 1)
             event.handled = True
+        elif len(sysex) >= 7 and sysex[1] == 0x7D and sysex[2] == 0x17:
+            _link.on_question(sysex[3], sysex[4], sysex[5])
+            event.handled = True
+        elif len(sysex) >= 4 and sysex[1] == 0x7D and sysex[2] == 0x15:
+            event.handled = True            # our own answer coming back through loopMIDI
         elif len(sysex) >= 5 and sysex[1] == 0x7F and sysex[3] == 0x01 and sysex[4] == 0x01:
             _link.on_full_frame(sysex)
             event.handled = True
